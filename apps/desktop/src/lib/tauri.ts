@@ -1232,10 +1232,7 @@ export function setCopyPillHitRect(rect: [number, number, number, number] | null
   return invoke('set_copy_pill_hit_rect', { rect })
 }
 
-export async function setOverlayVisible(
-  label: 'capsule' | 'ask',
-  visible: boolean,
-): Promise<void> {
+export async function setOverlayVisible(label: 'capsule' | 'ask', visible: boolean): Promise<void> {
   return invoke('set_overlay_visible', { label, visible })
 }
 
