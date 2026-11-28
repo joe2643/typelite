@@ -982,6 +982,7 @@
     }
   },
   "shortcutCapture": {
+    "modifierOnly": "Add another key to use a modifier as a shortcut. AltGr is reserved for typing.",
     "pressKeys": "Press keys…",
     "hint": "Hold the keys together, then release to save. Esc cancels.",
     "needsModifier": "A letter, digit or typing key needs a modifier too, for example {{modifier}}.",

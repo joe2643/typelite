@@ -286,6 +286,7 @@ pub struct WindowsKey {
 
 /// Win32 `VK_ESCAPE`. Pressing it during capture cancels shortcut recording.
 pub const WIN_VK_ESCAPE: u16 = 0x1B;
+pub const WIN_VK_END: u16 = 0x23;
 
 const fn win_modifier(code: u16, name: &'static str) -> WindowsKey {
     WindowsKey {
@@ -331,7 +332,7 @@ pub const WINDOWS_KEYS: &[WindowsKey] = &[
     },
     win_modifier(0x5B, "LeftCommand"),
     win_modifier(0x5C, "RightCommand"),
-    win_standalone(0x23, "End"),
+    win_standalone(WIN_VK_END, "End"),
     win_standalone(0x24, "Home"),
     win_standalone(0x21, "PageUp"),
     win_standalone(0x22, "PageDown"),

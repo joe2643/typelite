@@ -55,6 +55,7 @@ const STANDALONE_KEYS = new Set([
 ])
 
 const MAX_BINDINGS = 3
+const WEB_MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'AltGraph', 'Meta'])
 
 interface HotkeyRecorderProps {
   /**
@@ -404,7 +405,7 @@ function WebHotkeyRecorder({
       if (event.shiftKey) parts.push('Shift')
       if (!isMac && event.metaKey) parts.push('Meta')
 
-      if (['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) {
+      if (WEB_MODIFIER_KEYS.has(event.key)) {
         setModifierHint(parts.length > 0 ? `${parts.join('+')}+...` : null)
         return
       }
@@ -431,10 +432,17 @@ function WebHotkeyRecorder({
       }
       let keyName = keyMap[event.key] || event.key
       if (keyName.length === 1) keyName = keyName.toUpperCase()
-      if (parts.length === 0 && !STANDALONE_KEYS.has(keyName)) {
+      if (
+        event.getModifierState('AltGraph') ||
+        (parts.length === 0 && !STANDALONE_KEYS.has(keyName))
+      ) {
         clearTimer()
         setPending(null)
-        setError(t('shortcutCapture.needsModifier', { modifier: 'Ctrl' }))
+        setError(
+          event.getModifierState('AltGraph')
+            ? t('shortcutCapture.modifierOnly')
+            : t('shortcutCapture.needsModifier', { modifier: 'Ctrl' }),
+        )
         return
       }
 
@@ -450,14 +458,26 @@ function WebHotkeyRecorder({
 
   useEffect(() => {
     if (!recording) return
-    const clearModifierHint = () => setModifierHint(null)
+    const handleKeyUp = (event: KeyboardEvent) => {
+      setModifierHint(null)
+      if (
+        WEB_MODIFIER_KEYS.has(event.key) &&
+        !autoConfirmTimer.current &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !event.metaKey
+      ) {
+        setError(t('shortcutCapture.modifierOnly'))
+      }
+    }
     window.addEventListener('keydown', handleKeyDown, true)
-    window.addEventListener('keyup', clearModifierHint, true)
+    window.addEventListener('keyup', handleKeyUp, true)
     return () => {
       window.removeEventListener('keydown', handleKeyDown, true)
-      window.removeEventListener('keyup', clearModifierHint, true)
+      window.removeEventListener('keyup', handleKeyUp, true)
     }
-  }, [handleKeyDown, recording])
+  }, [handleKeyDown, recording, t])
 
   const handleClick = () => {
     if (disabled) return

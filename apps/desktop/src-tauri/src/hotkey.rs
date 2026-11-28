@@ -642,6 +642,29 @@ pub(crate) fn hotkey_registration_plan_from_config_for_platform(
     }
     push_translate_stop_keys(&mut plan, translate_bindings, platform);
 
+    // Windows can register bare End directly. Keep it in the native matcher when another
+    // native chord uses End, so the matcher can still prefer the longer chord.
+    if platform == "windows" {
+        let mut end_chords = plan
+            .native
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.chord.contains(native_keys::WIN_VK_END));
+        if let Some((index, entry)) = end_chords.next() {
+            if entry.chord.keys == [native_keys::WIN_VK_END]
+                && entry.role != HotkeyRole::SwitchLanguage
+                && end_chords.next().is_none()
+            {
+                let entry = plan.native.remove(index);
+                plan.global.push(RegisteredGlobalHotkey {
+                    role: entry.role,
+                    index: entry.index,
+                    shortcut: Shortcut::new(None, Code::End),
+                });
+            }
+        }
+    }
+
     Ok(plan)
 }
 
@@ -1705,7 +1728,7 @@ mod tests {
     }
 
     #[test]
-    fn bare_end_falls_back_to_global_shortcut_on_linux_and_is_native_on_windows() {
+    fn bare_end_registers_globally_on_windows_and_linux() {
         let binding = storage::ShortcutBinding::from_hotkey("End").unwrap();
         let chord = storage::ShortcutBinding::from_hotkey("End+RightShift").unwrap();
 
@@ -1713,6 +1736,29 @@ mod tests {
         assert!(!binding_is_valid_for_platform(&chord, "linux"));
         assert!(binding_is_valid_for_platform(&binding, "windows"));
         assert!(binding_is_valid_for_platform(&chord, "windows"));
+
+        let config = storage::HotkeyConfig::from_legacy("End", "Ctrl+.", "hold");
+        let plan = hotkey_registration_plan_from_config_for_platform(&config, "windows").unwrap();
+        assert!(plan.global.iter().any(|entry| {
+            entry.role == HotkeyRole::Dictation && entry.shortcut == Shortcut::new(None, Code::End)
+        }));
+        assert!(!plan
+            .native
+            .iter()
+            .any(|entry| entry.role == HotkeyRole::Dictation));
+    }
+
+    #[test]
+    fn end_family_shares_the_native_matcher_on_windows() {
+        let plan =
+            hotkey_registration_plan_from_config_for_platform(&end_hotkey_config(), "windows")
+                .unwrap();
+
+        assert!(plan.global.is_empty());
+        assert_eq!(plan.native.len(), 3);
+        assert!(plan.native.iter().any(|entry| {
+            entry.role == HotkeyRole::Dictation && entry.chord.keys == [native_keys::WIN_VK_END]
+        }));
     }
 
     #[test]

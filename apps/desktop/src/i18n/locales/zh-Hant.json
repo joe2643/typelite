@@ -982,6 +982,7 @@
     }
   },
   "shortcutCapture": {
+    "modifierOnly": "請搭配另一個鍵組成快捷鍵。AltGr 保留用於輸入文字。",
     "pressKeys": "按下按鍵…",
     "hint": "同時按住按鍵，鬆開即儲存。按 Esc 取消。",
     "needsModifier": "字母、數字或輸入鍵需要搭配修飾鍵，例如 {{modifier}}。",

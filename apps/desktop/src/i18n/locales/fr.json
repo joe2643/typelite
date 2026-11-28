@@ -982,6 +982,7 @@
     }
   },
   "shortcutCapture": {
+    "modifierOnly": "Ajoutez une autre touche pour utiliser un modificateur dans un raccourci. AltGr est réservé à la saisie.",
     "pressKeys": "Appuyez sur des touches…",
     "hint": "Maintenez les touches ensemble, puis relâchez pour enregistrer. Échap annule.",
     "needsModifier": "Une lettre, un chiffre ou une touche de saisie nécessite aussi une touche de modification, par exemple {{modifier}}.",

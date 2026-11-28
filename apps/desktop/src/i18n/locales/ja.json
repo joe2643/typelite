@@ -982,6 +982,7 @@
     }
   },
   "shortcutCapture": {
+    "modifierOnly": "修飾キーを使うには、別のキーを組み合わせてください。AltGr は文字入力専用です。",
     "pressKeys": "キーを押してください…",
     "hint": "キーを同時に押してから離すと保存されます。Esc でキャンセルします。",
     "needsModifier": "文字、数字、入力用のキーには修飾キーも必要です（例：{{modifier}}）。",

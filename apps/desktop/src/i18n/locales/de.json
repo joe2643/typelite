@@ -982,6 +982,7 @@
     }
   },
   "shortcutCapture": {
+    "modifierOnly": "Drücke zusätzlich eine andere Taste, um eine Tastenkombination festzulegen. AltGr ist für die Texteingabe reserviert.",
     "pressKeys": "Tasten drücken…",
     "hint": "Halte die Tasten zusammen und lass los, um zu speichern. Esc bricht ab.",
     "needsModifier": "Ein Buchstabe, eine Ziffer oder eine Schreibtaste braucht zusätzlich eine Sondertaste, zum Beispiel {{modifier}}.",

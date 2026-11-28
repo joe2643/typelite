@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ShortcutBindingList } from '../ShortcutBindingList'
+import { HotkeyRecorder, ShortcutBindingList } from '../ShortcutBindingList'
 import * as tauri from '../../../lib/tauri'
 import type { ShortcutCaptureEvent } from '../../../lib/tauri'
 
@@ -38,6 +38,7 @@ vi.mock('react-i18next', () => ({
         'shortcutCapture.pressKeys': 'Press keys…',
         'shortcutCapture.hint': 'Release to save',
         'shortcutCapture.needsModifier': 'Needs a modifier',
+        'shortcutCapture.modifierOnly': 'Add another key',
         'shortcutCapture.conflict': 'Shortcut conflict',
         'shortcutCapture.invalid': 'Invalid shortcut',
         'shortcutCapture.failed': `Capture failed: ${options?.error}`,
@@ -448,6 +449,23 @@ describe('ShortcutBindingList (web fallback off macOS)', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Control + N' }))
     expect(onChange).toHaveBeenCalledExactlyOnceWith([{ primary: 'N', modifiers: ['Ctrl'] }])
+  })
+
+  it.each(['Alt', 'AltGraph'])('keeps %s alone from becoming a shortcut', (key) => {
+    const onSaved = vi.fn()
+    render(<HotkeyRecorder value="End" onSaved={onSaved} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'End' }))
+    fireEvent.keyDown(window, { key, altKey: true })
+    fireEvent.keyUp(window, { key })
+    expect(screen.getByRole('alert')).toHaveTextContent('Add another key')
+    expect(onSaved).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(window, { key: 'End', ctrlKey: true })
+    fireEvent.keyUp(window, { key: 'Control' })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Control + End' }))
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith('Ctrl+End')
   })
 
   it('resumes global hotkeys when capture is abandoned by unmounting', () => {

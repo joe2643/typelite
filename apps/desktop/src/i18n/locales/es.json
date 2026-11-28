@@ -982,6 +982,7 @@
     }
   },
   "shortcutCapture": {
+    "modifierOnly": "Añade otra tecla para usar un modificador en un atajo. AltGr se reserva para escribir.",
     "pressKeys": "Pulsa las teclas…",
     "hint": "Mantén las teclas a la vez y suelta para guardar. Esc cancela.",
     "needsModifier": "Una letra, un dígito o una tecla de escritura también necesita un modificador, por ejemplo {{modifier}}.",
