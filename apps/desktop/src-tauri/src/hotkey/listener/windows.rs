@@ -1,14 +1,18 @@
-//! Win32 low-level keyboard hook. Key matching and shortcut capture live in the parent module.
+//! Windows shortcut input. The low-level hook can consume a bound key; raw input covers
+//! foreground windows for which Windows does not call the hook. Both share one matcher.
+
+mod raw_input;
 
 use super::{
     CaptureState, ChordMatcher, KeyClass, KeyInput, KeystrokeObserver, NativeHotkeyEvent,
     NativeHotkeyHandler, ShortcutCaptureEvent, ShortcutCaptureHandler,
 };
 use crate::native_keys;
-use std::collections::BTreeSet;
+use raw_input::RawKeyboard;
+use std::collections::{BTreeSet, VecDeque};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering as AtomicOrdering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, WPARAM};
@@ -20,10 +24,12 @@ use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_MENU, VK_RCONTROL, VK_RMENU,
 };
+
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, PeekMessageW,
     PostThreadMessageW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, HC_ACTION, HHOOK,
-    HWND_MESSAGE, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, PM_NOREMOVE, WH_KEYBOARD_LL, WM_QUIT,
+    HWND_MESSAGE, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, PM_NOREMOVE, WH_KEYBOARD_LL, WM_INPUT,
+    WM_QUIT,
 };
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(3);
@@ -89,6 +95,43 @@ struct HookState {
     mode: HookMode,
     // `KBDLLHOOKSTRUCT` omits an autorepeat flag, so track currently depressed VK codes.
     held_vks: BTreeSet<u16>,
+    hook_edges: HookEdges,
+}
+
+impl HookState {
+    fn should_handle(
+        &mut self,
+        edge: KeyboardEdge,
+        key: Option<&native_keys::WindowsKey>,
+        source: InputSource,
+        own_in_flight: bool,
+    ) -> bool {
+        if source == InputSource::Raw && self.hook_edges.take(edge) {
+            return false;
+        }
+        let HookMode::Hotkeys { matcher, .. } = &mut self.mode else {
+            return source == InputSource::Hook;
+        };
+        let shortcut_key = key.is_some_and(|key| {
+            key.is_modifier
+                || key.code == native_keys::WIN_VK_ESCAPE
+                || matcher.bindings.iter().any(|b| b.chord.contains(key.code))
+        });
+        if source == InputSource::Hook {
+            if shortcut_key {
+                self.hook_edges.remember(edge);
+            }
+            return true;
+        }
+        if !shortcut_key && edge.pressed && !own_in_flight {
+            // Another press invalidates a pending single-key Translate stop. Ordinary
+            // typing from raw input never needs to enter the matcher's held-key state.
+            matcher.deferred.retain(|idx| {
+                matcher.bindings[*idx].role != crate::hotkey::HotkeyRole::StopTranslate
+            });
+        }
+        shortcut_key
+    }
 }
 
 struct CallbackContext {
@@ -112,6 +155,43 @@ struct MessageWindow(HWND);
 impl Drop for MessageWindow {
     fn drop(&mut self) {
         unsafe { DestroyWindow(self.0) };
+    }
+}
+
+// Both Win32 input APIs timestamp an event in milliseconds since system startup.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct KeyboardEdge {
+    code: u16,
+    pressed: bool,
+    time: u32,
+}
+
+#[derive(Default)]
+struct HookEdges(VecDeque<KeyboardEdge>);
+
+impl HookEdges {
+    fn remember(&mut self, edge: KeyboardEdge) {
+        // The hook runs before the input is queued. Swallowed events usually have no
+        // corresponding WM_INPUT, so discard old entries even during a long hold.
+        while self
+            .0
+            .front()
+            .is_some_and(|old| edge.time.wrapping_sub(old.time) > 1000)
+        {
+            self.0.pop_front();
+        }
+        if self.0.len() == 128 {
+            self.0.pop_front();
+        }
+        self.0.push_back(edge);
+    }
+
+    fn take(&mut self, edge: KeyboardEdge) -> bool {
+        let Some(index) = self.0.iter().position(|past| *past == edge) else {
+            return false;
+        };
+        self.0.remove(index);
+        true
     }
 }
 
@@ -192,6 +272,7 @@ impl PlatformNativeMonitor {
             state: Mutex::new(HookState {
                 mode,
                 held_vks: BTreeSet::new(),
+                hook_edges: HookEdges::default(),
             }),
             hook: Mutex::new(None),
             dispatch,
@@ -305,6 +386,13 @@ fn run_keyboard_hook_loop(
             return;
         }
         let _window = MessageWindow(hwnd);
+        let _raw_keyboard = match RawKeyboard::install(hwnd) {
+            Ok(registration) => registration,
+            Err(error) => {
+                let _ = status_tx.send(Err(error));
+                return;
+            }
+        };
 
         let context = Arc::as_ptr(&owned_context).cast_mut();
         HOOK_CONTEXT.store(context, AtomicOrdering::SeqCst);
@@ -341,6 +429,9 @@ fn run_keyboard_hook_loop(
             let result = GetMessageW(&mut message, ptr::null_mut(), 0, 0);
             if result <= 0 {
                 break;
+            }
+            if message.message == WM_INPUT && message.hwnd == hwnd {
+                raw_input::handle_message(&message);
             }
             let _ = TranslateMessage(&message);
             let _ = DispatchMessageW(&message);
@@ -382,7 +473,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
         let injected = (keyboard.flags & LLKHF_INJECTED) != 0;
         // TODO(windows): European layouts emit a synthetic `VK_LCONTROL` (scan code `0x21D` / `LLKHF_ALTDOWN`) immediately before `VK_RMENU` (`AltGr`); verify filtering on real Windows ISO keyboards.
         if (!injected || accept_synthetic_events())
-            && dispatch_keyboard_event(keyboard.vkCode, wparam)
+            && dispatch_keyboard_event(keyboard.vkCode, wparam, keyboard.time, InputSource::Hook)
         {
             return 1;
         }
@@ -401,7 +492,13 @@ fn key_class_for_windows_vk(key: &native_keys::WindowsKey) -> KeyClass {
     }
 }
 
-fn dispatch_keyboard_event(vk_code: u32, message: WPARAM) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputSource {
+    Hook,
+    Raw,
+}
+
+fn dispatch_keyboard_event(vk_code: u32, message: WPARAM, time: u32, source: InputSource) -> bool {
     let pressed = match message {
         WM_KEYDOWN | WM_SYSKEYDOWN => true,
         WM_KEYUP | WM_SYSKEYUP => false,
@@ -429,6 +526,14 @@ fn dispatch_keyboard_event(vk_code: u32, message: WPARAM) -> bool {
     {
         let mut state = context.state.lock().unwrap_or_else(|e| e.into_inner());
         sequence = context.generation.load(AtomicOrdering::SeqCst);
+        let edge = KeyboardEdge {
+            code,
+            pressed,
+            time,
+        };
+        if !state.should_handle(edge, key, source, own_in_flight) {
+            return false;
+        }
         let autorepeat = if pressed {
             !state.held_vks.insert(code)
         } else {
@@ -464,7 +569,8 @@ fn dispatch_keyboard_event(vk_code: u32, message: WPARAM) -> bool {
                 if !hotkey_events.is_empty() {
                     hotkey_handler = Some(Arc::clone(handler));
                 }
-                if !swallow
+                if source == InputSource::Hook
+                    && !swallow
                     && !own_in_flight
                     && pressed
                     && !autorepeat
@@ -525,5 +631,35 @@ unsafe fn callback_context<'a>() -> Option<&'a CallbackContext> {
 }
 
 fn accept_synthetic_events() -> bool {
-    std::env::var(ACCEPT_SYNTHETIC_EVENTS_ENV).ok().as_deref() == Some("1")
+    static ACCEPT: OnceLock<bool> = OnceLock::new();
+    *ACCEPT.get_or_init(|| std::env::var(ACCEPT_SYNTHETIC_EVENTS_ENV).ok().as_deref() == Some("1"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hook_and_raw_copies_are_consumed_once_even_when_key_edges_are_queued_together() {
+        let mut copies = HookEdges::default();
+        let down = KeyboardEdge {
+            code: native_keys::WIN_VK_END,
+            pressed: true,
+            time: u32::MAX,
+        };
+        let up = KeyboardEdge {
+            pressed: false,
+            time: 0,
+            ..down
+        };
+        copies.remember(down);
+        copies.remember(up);
+        assert!(copies.take(down));
+        assert!(!copies.take(down));
+        assert!(copies.take(up));
+        assert!(!copies.take(up));
+        copies.remember(down);
+        copies.remember(KeyboardEdge { time: 2000, ..down });
+        assert!(!copies.take(down));
+    }
 }
