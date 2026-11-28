@@ -1,7 +1,8 @@
 //! Win32 low-level keyboard hook. Key matching and shortcut capture live in the parent module.
 
 use super::{
-    CaptureState, ChordMatcher, KeyClass, KeyInput, NativeHotkeyHandler, ShortcutCaptureHandler,
+    CaptureState, ChordMatcher, KeyClass, KeyInput, KeystrokeObserver, NativeHotkeyEvent,
+    NativeHotkeyHandler, ShortcutCaptureEvent, ShortcutCaptureHandler,
 };
 use crate::native_keys;
 use std::collections::BTreeSet;
@@ -10,14 +11,19 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering as AtomicOrde
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-use windows_sys::Win32::Foundation::{GetLastError, LPARAM, LRESULT, WPARAM};
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::{
+    GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_MENU, VK_RCONTROL, VK_RMENU,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, PeekMessageW, PostThreadMessageW,
-    SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT,
-    LLKHF_INJECTED, MSG, PM_NOREMOVE, WH_KEYBOARD_LL, WM_QUIT,
+    CallNextHookEx, CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, PeekMessageW,
+    PostThreadMessageW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, HC_ACTION, HHOOK,
+    HWND_MESSAGE, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, PM_NOREMOVE, WH_KEYBOARD_LL, WM_QUIT,
 };
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(3);
@@ -27,8 +33,6 @@ const WM_KEYDOWN: usize = 0x0100;
 const WM_KEYUP: usize = 0x0101;
 const WM_SYSKEYDOWN: usize = 0x0104;
 const WM_SYSKEYUP: usize = 0x0105;
-const VK_RMENU: u16 = 0xA5;
-
 static HOOK_CONTEXT: AtomicPtr<CallbackContext> = AtomicPtr::new(ptr::null_mut());
 
 pub(super) struct PlatformNativeMonitor {
@@ -90,10 +94,26 @@ struct HookState {
 struct CallbackContext {
     state: Mutex<HookState>,
     hook: Mutex<Option<HHOOK>>,
+    dispatch: mpsc::Sender<(u32, Dispatch)>,
+    generation: Arc<AtomicU32>,
+}
+
+enum Dispatch {
+    Hotkeys(NativeHotkeyHandler, Vec<NativeHotkeyEvent>),
+    Capture(ShortcutCaptureHandler, Vec<ShortcutCaptureEvent>),
+    Keystroke(KeystrokeObserver),
 }
 
 unsafe impl Send for CallbackContext {}
 unsafe impl Sync for CallbackContext {}
+
+struct MessageWindow(HWND);
+
+impl Drop for MessageWindow {
+    fn drop(&mut self) {
+        unsafe { DestroyWindow(self.0) };
+    }
+}
 
 impl PlatformNativeMonitor {
     pub fn start(matcher: ChordMatcher, handler: NativeHotkeyHandler) -> Result<Self, String> {
@@ -130,15 +150,42 @@ impl PlatformNativeMonitor {
     }
 
     fn replace_mode(&self, mode: HookMode) {
-        self.context
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .mode = mode;
+        let mut state = self.context.state.lock().unwrap_or_else(|e| e.into_inner());
+        self.context.generation.fetch_add(1, AtomicOrdering::SeqCst);
+        state.mode = mode;
     }
 
     fn spawn_hook(mode: HookMode) -> Result<Self, String> {
         let (status_tx, status_rx) = mpsc::channel();
+        let (dispatch, incoming) = mpsc::channel();
+        let generation = Arc::new(AtomicU32::new(0));
+        let dispatch_generation = Arc::clone(&generation);
+        thread::Builder::new()
+            .name("munia-native-hotkey-dispatch-win".to_string())
+            .spawn(move || {
+                for (sequence, event) in incoming {
+                    if sequence != dispatch_generation.load(AtomicOrdering::SeqCst) {
+                        continue;
+                    }
+                    match event {
+                        Dispatch::Hotkeys(handler, events) => {
+                            for event in events {
+                                handler(event);
+                            }
+                        }
+                        Dispatch::Capture(handler, events) => {
+                            for event in events {
+                                handler(event);
+                            }
+                        }
+                        Dispatch::Keystroke(observer) => observer(),
+                    }
+                }
+            })
+            .map_err(|error| {
+                format!("Failed to spawn Windows shortcut dispatch thread: {error}")
+            })?;
+
         let startup = Arc::new(WindowsStartupState::new());
         let thread_startup = Arc::clone(&startup);
         let context = Arc::new(CallbackContext {
@@ -147,6 +194,8 @@ impl PlatformNativeMonitor {
                 held_vks: BTreeSet::new(),
             }),
             hook: Mutex::new(None),
+            dispatch,
+            generation,
         });
         let thread_context = Arc::clone(&context);
         let thread = thread::Builder::new()
@@ -217,26 +266,48 @@ fn run_keyboard_hook_loop(
             return;
         }
 
-        let context = Arc::as_ptr(&owned_context).cast_mut();
-        HOOK_CONTEXT.store(context, AtomicOrdering::SeqCst);
-
-        // Global low-level hooks should be installed with the current module handle.
+        // Resolve the image containing the actual callback. The hook may be hosted
+        // by an executable or a library linked into it.
         // TODO(windows): Windows UIPI blocks `WH_KEYBOARD_LL` events when an elevated (Admin) window has focus unless the binary is Authenticode-signed with `uiAccess="true"`.
-        let module = GetModuleHandleW(ptr::null());
-        if module.is_null() {
+        let mut module = ptr::null_mut();
+        let module_status = GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            low_level_keyboard_proc as *const () as *const u16,
+            &mut module,
+        );
+        if module_status == 0 {
             let error = GetLastError();
-            let _ = HOOK_CONTEXT.compare_exchange(
-                context,
-                ptr::null_mut(),
-                AtomicOrdering::SeqCst,
-                AtomicOrdering::SeqCst,
-            );
             let _ = status_tx.send(Err(format!(
                 "Failed to resolve Windows module handle for native hotkey hook: Win32 error {error}"
             )));
             return;
         }
 
+        let hwnd = CreateWindowExW(
+            0,
+            windows_sys::w!("STATIC"),
+            ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            ptr::null_mut(),
+            module,
+            ptr::null(),
+        );
+        if hwnd.is_null() {
+            let error = GetLastError();
+            let _ = status_tx.send(Err(format!(
+                "Failed to create Windows native hotkey message window: Win32 error {error}"
+            )));
+            return;
+        }
+        let _window = MessageWindow(hwnd);
+
+        let context = Arc::as_ptr(&owned_context).cast_mut();
+        HOOK_CONTEXT.store(context, AtomicOrdering::SeqCst);
         let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_keyboard_proc), module, 0);
         if hook.is_null() {
             let _ = HOOK_CONTEXT.compare_exchange(
@@ -353,15 +424,25 @@ fn dispatch_keyboard_event(vk_code: u32, message: WPARAM) -> bool {
     let mut capture_handler = None;
     let mut keystroke_observer = None;
     let swallow;
+    let sequence;
 
     {
         let mut state = context.state.lock().unwrap_or_else(|e| e.into_inner());
+        sequence = context.generation.load(AtomicOrdering::SeqCst);
         let autorepeat = if pressed {
             !state.held_vks.insert(code)
         } else {
             state.held_vks.remove(&code);
             false
         };
+        // The Win32 hook runs before the OS updates GetAsyncKeyState. Track modifiers
+        // from these same key edges so shortcut and typing observation agree.
+        let ctrl_or_alt_held = state.held_vks.iter().any(|vk| {
+            matches!(
+                *vk,
+                VK_CONTROL | VK_LCONTROL | VK_RCONTROL | VK_MENU | VK_LMENU | VK_RMENU
+            )
+        });
 
         match &mut state.mode {
             HookMode::Suspended => return false,
@@ -383,9 +464,6 @@ fn dispatch_keyboard_event(vk_code: u32, message: WPARAM) -> bool {
                 if !hotkey_events.is_empty() {
                     hotkey_handler = Some(Arc::clone(handler));
                 }
-                let ctrl_or_alt_held = unsafe {
-                    GetAsyncKeyState(VK_CONTROL as i32) < 0 || GetAsyncKeyState(VK_MENU as i32) < 0
-                };
                 if !swallow
                     && !own_in_flight
                     && pressed
@@ -422,18 +500,17 @@ fn dispatch_keyboard_event(vk_code: u32, message: WPARAM) -> bool {
         }
     }
 
-    if let Some(handler) = hotkey_handler {
-        for event in hotkey_events {
-            (handler.as_ref())(event);
-        }
-    }
-    if let Some(handler) = capture_handler {
-        for event in capture_events {
-            (handler.as_ref())(event);
-        }
-    }
-    if let Some(observer) = keystroke_observer {
-        (observer.as_ref())();
+    // Windows can silently remove a slow low-level hook. Send only matched actions
+    // and keystroke counts to the worker, so app work never stalls the hook.
+    let event = if let Some(handler) = hotkey_handler {
+        Some(Dispatch::Hotkeys(handler, hotkey_events))
+    } else if let Some(handler) = capture_handler {
+        Some(Dispatch::Capture(handler, capture_events))
+    } else {
+        keystroke_observer.map(Dispatch::Keystroke)
+    };
+    if let Some(event) = event {
+        let _ = context.dispatch.send((sequence, event));
     }
     swallow
 }
