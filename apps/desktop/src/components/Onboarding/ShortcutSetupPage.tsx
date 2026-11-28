@@ -38,7 +38,11 @@ export function ShortcutSetupPage({ role }: { role: ShortcutRole }) {
   const current = bindings[0] ?? null
   const keys = bindingKeys(current)
   const windows = isWindowsPlatform()
-  const hintRole = windows && role === 'translate' ? 'dictation' : role
+  const orderedStop =
+    windows &&
+    (current?.pressOrder?.length ?? 0) > 1 &&
+    (role === 'ask' || hotkeys.dictationMode === 'toggle')
+  const hintRole = orderedStop ? 'translate' : windows && role === 'translate' ? 'dictation' : role
   const hint =
     hintRole === 'dictation' && hotkeys.dictationMode === 'hold' ? 'dictationHold' : hintRole
   const offerRecordingMode = role === 'dictation' && windows

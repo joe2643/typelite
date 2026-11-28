@@ -250,6 +250,29 @@ describe('Translate exercises', () => {
     expect(text(line())).toBe('Listening… press Shift + End again when you finish.')
   })
 
+  it.each([
+    ['End', 'Shift'],
+    ['Shift', 'End'],
+  ])('shows %s as the stop key for an ordered Windows Toggle', async (first, second) => {
+    Object.defineProperty(window.navigator, 'platform', { value: 'Win32', configurable: true })
+    const { hotkeys } = useAppStore.getState().config
+    const binding = bindingFromHotkey('Shift+End', [first, second])!
+    useAppStore.getState().updateConfig({
+      hotkeys: {
+        ...hotkeys,
+        dictationMode: 'toggle',
+        translate: binding,
+        translateBindings: [binding],
+      },
+    })
+    await renderExercise('speakTranslate')
+    expect(text(screen.getByTestId('translate-legend'))).toBe(
+      `${first} → ${second} Start·${first} Stop`,
+    )
+    emit('pipeline:voice_mode', 'translate')
+    expect(text(line())).toBe(`Listening… press ${first} to stop.`)
+  })
+
   it('shows the Start · Switch language · Stop legend and a Cantonese line for English', async () => {
     const { onPassed } = await renderExercise('speakTranslate')
 

@@ -196,6 +196,7 @@ pub struct NativeHotkeyEvent {
     pub role: crate::hotkey::HotkeyRole,
     pub index: usize,
     pub state: ShortcutState,
+    pub stop_only: bool,
 }
 
 /// How a key behaves when it is part of a binding.
@@ -276,6 +277,10 @@ pub struct ChordMatcher {
     swallowed: BTreeSet<u16>,
     switch_gate: Option<SwitchGate>,
     role_gate: Option<RoleGate>,
+    recording_gate: Option<RoleGate>,
+    // Only the ordered binding that actually started the current run supplies its stop key.
+    ordered_start: Option<usize>,
+    pending_stop: Option<(usize, u16)>,
     cancel_key: Option<(u16, CancelGate)>,
     /// The cancel key's press was swallowed, so its repeats and release are swallowed too.
     cancel_key_down: bool,
@@ -307,6 +312,9 @@ impl ChordMatcher {
             swallowed: BTreeSet::new(),
             switch_gate: None,
             role_gate: None,
+            recording_gate: None,
+            ordered_start: None,
+            pending_stop: None,
             cancel_key: None,
             cancel_key_down: false,
             keystroke_observer: None,
@@ -331,6 +339,38 @@ impl ChordMatcher {
     pub fn with_role_gate(mut self, gate: RoleGate) -> Self {
         self.role_gate = Some(gate);
         self
+    }
+
+    pub fn with_recording_gate(mut self, gate: RoleGate) -> Self {
+        self.recording_gate = Some(gate);
+        self
+    }
+
+    fn recording(&self, index: usize) -> bool {
+        self.recording_gate
+            .as_ref()
+            .is_some_and(|gate| gate(self.bindings[index].role))
+    }
+
+    fn ordered_stop_on_press(&self, code: u16) -> Option<usize> {
+        let index = self.ordered_start?;
+        let binding = &self.bindings[index];
+        if !self.held.is_empty() {
+            return None;
+        }
+        // Generic modifiers expand to several physical chords at registration. Either side
+        // can stop a generic Shift binding; a recorded side-specific key still matches itself.
+        let first_matches = self.bindings.iter().any(|variant| {
+            variant.role == binding.role && variant.index == binding.index
+                && matches!(&variant.chord.order, ChordOrder::PressOrder(keys) if keys.first() == Some(&code))
+        });
+        (first_matches
+            && self
+                .role_gate
+                .as_ref()
+                .is_none_or(|gate| gate(binding.role))
+            && self.recording(index))
+        .then_some(index)
     }
 
     /// Use `gate` to decide when the recording-only bindings (Switch language, Translate stop
@@ -369,10 +409,15 @@ impl ChordMatcher {
             return None;
         }
         self.cancel_key_down = true;
+        self.pending_stop = None;
+        self.ordered_start = None;
+        self.deferred
+            .retain(|idx| !self.bindings[*idx].release_on_key_up);
         events.push(NativeHotkeyEvent {
             role: crate::hotkey::HotkeyRole::Cancel,
             index: 0,
             state: ShortcutState::Pressed,
+            stop_only: false,
         });
         Some(true)
     }
@@ -474,6 +519,8 @@ impl ChordMatcher {
         self.press_order.clear();
         self.swallowed.clear();
         self.cancel_key_down = false;
+        self.pending_stop = None;
+        self.ordered_start = None;
     }
 
     fn event(&self, index: usize, state: ShortcutState) -> NativeHotkeyEvent {
@@ -482,6 +529,7 @@ impl ChordMatcher {
             role: binding.role,
             index: binding.index,
             state,
+            stop_only: false,
         }
     }
 
@@ -493,6 +541,7 @@ impl ChordMatcher {
         if input.autorepeat || self.held.contains(&code) {
             return always_swallow || self.swallowed.contains(&code);
         }
+        self.pending_stop = self.ordered_stop_on_press(code).map(|index| (index, code));
         self.held.insert(code);
         self.press_order.push(code);
         // A stop key counts only when it is pressed alone: any other key going down while it
@@ -503,6 +552,13 @@ impl ChordMatcher {
             binding.role != crate::hotkey::HotkeyRole::StopTranslate || binding.chord.contains(code)
         });
 
+        if self.pending_stop.is_some() {
+            let swallow = input.class != KeyClass::Modifier;
+            if swallow {
+                self.swallowed.insert(code);
+            }
+            return swallow;
+        }
         let winner = self.newly_satisfied_largest(code, &live);
         if winner.is_none() {
             self.log_gated_press(code, &live);
@@ -529,6 +585,7 @@ impl ChordMatcher {
                 self.deferred.push(index);
             }
         } else if !self.active.contains(&index) {
+            self.ordered_start = None;
             self.active.push(index);
             events.push(self.event(index, ShortcutState::Pressed));
         }
@@ -542,6 +599,20 @@ impl ChordMatcher {
         }
         self.press_order.retain(|held| *held != code);
 
+        if let Some((index, key)) = self.pending_stop {
+            if key == code {
+                self.pending_stop = None;
+                self.ordered_start = None;
+                if self.recording(index) {
+                    events.push(NativeHotkeyEvent {
+                        stop_only: true,
+                        ..self.event(index, ShortcutState::Pressed)
+                    });
+                }
+                return swallow;
+            }
+        }
+
         let (fire, keep): (Vec<usize>, Vec<usize>) = self
             .deferred
             .iter()
@@ -549,6 +620,11 @@ impl ChordMatcher {
             .partition(|index| self.bindings[*index].chord.contains(code));
         self.deferred = keep;
         for index in fire {
+            let binding = &self.bindings[index];
+            self.ordered_start = (binding.release_on_key_up
+                && matches!(&binding.chord.order, ChordOrder::PressOrder(keys) if keys.len() > 1)
+                && !self.recording(index))
+            .then_some(index);
             events.push(self.event(index, ShortcutState::Pressed));
             events.push(self.event(index, ShortcutState::Released));
         }
@@ -759,7 +835,7 @@ impl NativeHotkeyRuntime {
     /// `keystrokes` counts typed keystrokes for typing speed (plan `typing-speed-and-nudge`).
     pub fn install(
         &self,
-        bindings: Vec<NativeHotkeyBinding>,
+        mut matcher: ChordMatcher,
         switch_gate: SwitchGate,
         cancel_gate: Option<CancelGate>,
         role_gate: Option<RoleGate>,
@@ -770,12 +846,12 @@ impl NativeHotkeyRuntime {
 
         let cancel_code = platform_cancel_keycode();
         let cancel_gate = cancel_gate.filter(|_| cancel_code.is_some());
-        if bindings.is_empty() && cancel_gate.is_none() {
+        if matcher.bindings.is_empty() && cancel_gate.is_none() {
             let _ = inner.monitor.take();
             return Ok(());
         }
 
-        let mut matcher = ChordMatcher::new(bindings).with_switch_gate(switch_gate);
+        matcher = matcher.with_switch_gate(switch_gate);
         if let Some(gate) = role_gate {
             matcher = matcher.with_role_gate(gate);
         }
@@ -927,6 +1003,57 @@ mod tests {
         )
     }
 
+    #[test]
+    fn fresh_first_key_stops_only_the_ordered_toggle_that_started() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        for role in [
+            HotkeyRole::Dictation,
+            HotkeyRole::TranslateSelection,
+            HotkeyRole::Ask,
+        ] {
+            for (first, second) in [(0x23, 0xa0), (0xa0, 0x23)] {
+                for (up1, up2) in [(first, second), (second, first)] {
+                    let mut ordered = binding(role, &[first, second]);
+                    ordered.chord = NativeChord::ordered(vec![first, second], false).unwrap();
+                    ordered.release_on_key_up = true;
+                    let mut single = binding(HotkeyRole::Dictation, &[first]);
+                    single.release_on_key_up = true;
+                    let recording = Arc::new(AtomicBool::new(false));
+                    let active = recording.clone();
+                    let mut matcher = ChordMatcher::new(vec![single, ordered]).with_recording_gate(
+                        Arc::new(move |r| r == role && active.load(Ordering::SeqCst)),
+                    );
+                    let mut events = Vec::new();
+                    for edge in [down(first), down(second), repeat(second)] {
+                        matcher.handle(edge, &mut events);
+                    }
+                    assert!(events.is_empty());
+                    matcher.handle(up(up1), &mut events);
+                    assert_eq!(events.len(), 2);
+                    assert!(events.iter().all(|e| e.role == role && !e.stop_only));
+                    recording.store(true, Ordering::SeqCst);
+                    events.clear();
+                    for edge in [up(up2), down(first), repeat(first)] {
+                        matcher.handle(edge, &mut events);
+                    }
+                    assert!(events.is_empty());
+                    matcher.handle(up(first), &mut events);
+                    assert_eq!(events.len(), 1);
+                    assert!(events[0].stop_only && events[0].role == role);
+                    recording.store(false, Ordering::SeqCst);
+                    events.clear();
+                    for edge in [down(first), up(first)] {
+                        matcher.handle(edge, &mut events);
+                    }
+                    assert_eq!(events.len(), 2);
+                    assert!(events
+                        .iter()
+                        .all(|e| e.role == HotkeyRole::Dictation && !e.stop_only));
+                }
+            }
+        }
+    }
+
     /// The user's real bindings: Dictate `End`, Ask `End + Right Control`, Translate
     /// `End + Right Shift`.
     fn user_matcher() -> ChordMatcher {
@@ -1012,7 +1139,14 @@ mod tests {
         let handler: NativeHotkeyHandler = Arc::new(|_| {});
 
         assert!(runtime
-            .install(Vec::new(), Arc::new(|| false), None, None, None, handler)
+            .install(
+                ChordMatcher::new(Vec::new()),
+                Arc::new(|| false),
+                None,
+                None,
+                None,
+                handler
+            )
             .is_ok());
     }
 

@@ -1350,6 +1350,31 @@ pub fn cancel_run(handle: &tauri::AppHandle, role: HotkeyRole) {
     }
 }
 
+pub(crate) fn role_is_recording(handle: &tauri::AppHandle, role: HotkeyRole) -> bool {
+    match role {
+        HotkeyRole::Ask => handle
+            .try_state::<commands::ask::AskDictationState>()
+            .is_some_and(|ask| ask.is_recording()),
+        HotkeyRole::TranslateSelection | HotkeyRole::Dictation => handle
+            .try_state::<pipeline::PipelineHandle>()
+            .is_some_and(|pipeline| {
+                pipeline.current_state() == pipeline::PipelineState::Recording
+                    && pipeline.is_translate_run() == (role == HotkeyRole::TranslateSelection)
+            }),
+        _ => false,
+    }
+}
+
+pub(crate) fn stop_ordered_recording(handle: &tauri::AppHandle, role: HotkeyRole) {
+    if crate::shortcut_gate::allows(handle, role) && role_is_recording(handle, role) {
+        if role == HotkeyRole::Ask {
+            handle_ask_shortcut(handle.clone(), AskShortcutAction::Stop);
+        } else {
+            handle_recording_shortcut(handle.clone(), RecordingShortcutAction::Stop);
+        }
+    }
+}
+
 pub fn handle_hotkey_role_event(
     handle: tauri::AppHandle,
     role: HotkeyRole,

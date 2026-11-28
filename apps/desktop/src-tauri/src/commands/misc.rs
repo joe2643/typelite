@@ -223,8 +223,13 @@ fn register_configured_shortcuts_guarded(
             .native
             .iter()
             .all(|registered| registered.role == crate::hotkey::HotkeyRole::SwitchLanguage);
+        let recording_handle = app.clone();
+        let matcher = crate::hotkey::listener::ChordMatcher::new(native_bindings)
+            .with_recording_gate(Arc::new(move |role| {
+                crate::hotkey::role_is_recording(&recording_handle, role)
+            }));
         let installed = native_runtime.install(
-            native_bindings,
+            matcher,
             // Switch language and the Translate stop keys only listen while a Translate
             // recording runs.
             Arc::new(move || {
@@ -242,7 +247,15 @@ fn register_configured_shortcuts_guarded(
             app.try_state::<crate::speed_stats::SpeedStats>()
                 .map(|stats| crate::speed_stats::keystroke_observer(stats.inner().clone())),
             Arc::new(move |event| {
-                crate::hotkey::handle_hotkey_role_event(handle.clone(), event.role, event.state);
+                if event.stop_only {
+                    crate::hotkey::stop_ordered_recording(&handle, event.role);
+                } else {
+                    crate::hotkey::handle_hotkey_role_event(
+                        handle.clone(),
+                        event.role,
+                        event.state,
+                    );
+                }
             }),
         );
         match installed {

@@ -126,6 +126,7 @@ impl HookState {
         if !shortcut_key && edge.pressed && !own_in_flight {
             // Another press invalidates a pending single-key Translate stop. Ordinary
             // typing from raw input never needs to enter the matcher's held-key state.
+            matcher.pending_stop = None;
             matcher.deferred.retain(|idx| {
                 matcher.bindings[*idx].role != crate::hotkey::HotkeyRole::StopTranslate
             });
