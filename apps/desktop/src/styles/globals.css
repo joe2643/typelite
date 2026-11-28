@@ -1916,6 +1916,15 @@ body,
     border-color: var(--color-border-focus);
     box-shadow: 0 0 0 3px var(--color-accent-light);
   }
+  .keycap-field:not(.keycap-field-recording):has(.kbd-large) {
+    border-color: transparent;
+  }
+  .keycap-field:not(.keycap-field-recording):has(.kbd-large):focus-visible {
+    outline: none;
+  }
+  .keycap-field:not(.keycap-field-recording):focus-visible .kbd-large {
+    border-color: var(--color-text-secondary);
+  }
   .tutorial-card {
     border: 1px solid var(--color-hairline);
     border-radius: 12px;
