@@ -234,6 +234,7 @@ export type BrowserTarget = 'safari' | 'chrome' | 'edge' | 'brave' | 'arc'
 export interface ShortcutBinding {
   primary: string
   modifiers: string[]
+  pressOrder?: string[]
 }
 
 export interface HotkeyConfig {
@@ -988,6 +989,7 @@ export function describeHotkey(value: string | string[]): string {
  * `{modifiers: ["RightShift"], primary: "End"}` both give `["End", "RightShift"]`.
  */
 export function bindingKeyNames(binding: ShortcutBinding): string[] {
+  if (isWindowsPlatform() && binding.pressOrder?.length) return binding.pressOrder
   // Win32 RegisterHotKey expects generic modifiers to be down before the primary key.
   if (
     isWindowsPlatform() &&
@@ -1006,15 +1008,21 @@ export function bindingKeyNames(binding: ShortcutBinding): string[] {
 
 /** A stored binding as short plain text in rank order: `End + ⇧R`. */
 export function displayBinding(binding: ShortcutBinding): string {
+  if (isWindowsPlatform() && binding.pressOrder?.length) {
+    return binding.pressOrder.map(compactKeyLabel).join(' → ')
+  }
   return displayHotkey(bindingKeyNames(binding))
 }
 
 /** A stored binding with full key names in rank order: `End + Right Shift`. */
 export function describeBinding(binding: ShortcutBinding): string {
+  if (isWindowsPlatform() && binding.pressOrder?.length) {
+    return binding.pressOrder.map(fullKeyLabel).join(' → ')
+  }
   return describeHotkey(bindingKeyNames(binding))
 }
 
-export function bindingFromHotkey(value: string): ShortcutBinding | null {
+export function bindingFromHotkey(value: string, pressOrder?: string[]): ShortcutBinding | null {
   const parts = value
     .split('+')
     .map((part) => part.trim())
@@ -1036,7 +1044,15 @@ export function bindingFromHotkey(value: string): ShortcutBinding | null {
   }
 
   modifiers.sort((a, b) => modifierOrder.indexOf(a) - modifierOrder.indexOf(b))
-  return { primary, modifiers }
+  if (!pressOrder?.length) return { primary, modifiers }
+  const keys = [...modifiers, primary]
+  const ordered = pressOrder.map((key) =>
+    keys.find((candidate) => bindingKeyIdentity(candidate) === bindingKeyIdentity(key)),
+  )
+  if (ordered.length !== keys.length || new Set(ordered).size !== keys.length) return null
+  const validOrder = ordered.filter((key) => key !== undefined)
+  if (validOrder.length !== ordered.length || validOrder.length < 2) return null
+  return { primary, modifiers, pressOrder: validOrder }
 }
 
 export function hotkeyFromBinding(binding: ShortcutBinding): string {
@@ -1047,20 +1063,37 @@ const MAX_HOTKEY_BINDINGS_PER_ROLE = 3
 
 function normalizeBinding(binding: ShortcutBinding | null | undefined): ShortcutBinding | null {
   if (!binding) return null
-  return bindingFromHotkey(hotkeyFromBinding(binding))
+  return bindingFromHotkey(hotkeyFromBinding(binding), binding.pressOrder)
+}
+
+function bindingKeyIdentity(key: string): string {
+  if (key === 'Option') return 'Alt'
+  if (key === 'Command' || key === 'Meta') return 'Super'
+  return key
 }
 
 /**
- * Identity for duplicate and conflict checks: the unordered set of keys, with Option/Alt and
- * Command/Super treated as one key. Matches `shortcut_binding_identity` in Rust.
+ * Identity for duplicate checks, preserving explicit press order when present.
+ * Option/Alt and Command/Super are aliases.
  */
 export function hotkeyBindingIdentity(binding: ShortcutBinding): string {
-  const modifiers = binding.modifiers.map((modifier) => {
-    if (modifier === 'Option') return 'Alt'
-    if (modifier === 'Command') return 'Super'
-    return modifier
-  })
-  return [...modifiers, binding.primary].sort().join('+')
+  if (binding.pressOrder?.length) return binding.pressOrder.map(bindingKeyIdentity).join('>')
+  return [...binding.modifiers, binding.primary].map(bindingKeyIdentity).sort().join('+')
+}
+
+export function shortcutBindingsConflict(left: ShortcutBinding, right: ShortcutBinding): boolean {
+  const ordered = left.pressOrder?.length ? left : right
+  const legacy = ordered === left ? right : left
+  if (!ordered.pressOrder?.length || legacy.pressOrder?.length || !isWindowsPlatform()) {
+    return hotkeyBindingIdentity(left) === hotkeyBindingIdentity(right)
+  }
+  const sameKeys =
+    hotkeyBindingIdentity({ ...ordered, pressOrder: undefined }) === hotkeyBindingIdentity(legacy)
+  if (!sameKeys) return false
+  const generic = legacy.modifiers.every((key) =>
+    ['Ctrl', 'Shift', 'Alt', 'Super'].includes(bindingKeyIdentity(key)),
+  )
+  return !generic || ordered.pressOrder[ordered.pressOrder.length - 1] === legacy.primary
 }
 
 function normalizeBindingList(bindings: ShortcutBinding[] | null | undefined): ShortcutBinding[] {
@@ -1281,8 +1314,14 @@ function syncHotkeyConfig(previous: AppConfig, partial: Partial<AppConfig>): App
     }
     return syncTypedHotkeysToLegacy({ ...merged, hotkeys })
   }
-  if ('hotkey' in partial || 'ask_hotkey' in partial || 'hotkey_mode' in partial) {
+  if ('hotkey' in partial || 'ask_hotkey' in partial) {
     return syncLegacyHotkeysToTyped(merged)
+  }
+  if ('hotkey_mode' in partial && merged.hotkeys) {
+    return syncTypedHotkeysToLegacy({
+      ...merged,
+      hotkeys: { ...merged.hotkeys, dictationMode: merged.hotkey_mode },
+    })
   }
   return merged.hotkeys ? merged : syncLegacyHotkeysToTyped(merged)
 }

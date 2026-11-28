@@ -141,6 +141,36 @@ describe('ShortcutSetupPage keys (plan tutorial-one-page)', () => {
     await waitFor(() => expect(lastSaved().hotkeys.dictationMode).toBe('hold'))
   })
 
+  it.each(['dictation', 'translate', 'ask'] as const)(
+    'cancels %s with Escape and saves press order only on a complete new gesture',
+    async (role) => {
+      Object.defineProperty(window.navigator, 'platform', { value: 'Win32', configurable: true })
+      const { hotkeys } = useAppStore.getState().config
+      const current = bindingFromHotkey('F8')!
+      useAppStore.getState().updateConfig({ hotkeys: { ...hotkeys, [role]: current } })
+      await renderPage(role)
+
+      const field = screen.getByRole('button', { name: 'F8' })
+      fireEvent.click(field)
+      fireEvent.keyDown(window, { key: 'End' })
+      fireEvent.keyDown(window, { key: 'Shift', shiftKey: true })
+      fireEvent.keyDown(window, { key: 'Escape', shiftKey: true })
+      fireEvent.keyUp(window, { key: 'Escape', shiftKey: true })
+      fireEvent.keyUp(window, { key: 'End', shiftKey: true })
+      fireEvent.keyUp(window, { key: 'Shift' })
+      expect(field).toHaveAccessibleName('F8')
+      expect(tauri.updateConfig).not.toHaveBeenCalled()
+
+      fireEvent.click(field)
+      fireEvent.keyDown(window, { key: 'End' })
+      fireEvent.keyDown(window, { key: 'Shift', shiftKey: true })
+      fireEvent.keyUp(window, { key: 'End', shiftKey: true })
+      fireEvent.keyUp(window, { key: 'Shift' })
+      await waitFor(() => expect(lastSaved().hotkeys[role]?.pressOrder).toEqual(['End', 'Shift']))
+      expect(field).toHaveAccessibleName('End → Shift')
+    },
+  )
+
   it('names the stop key on the Translate page and "send" on the Ask page', async () => {
     await renderPage('translate')
     // The field's accessible name uses full key names; the large caps show ⇧ with a small L.

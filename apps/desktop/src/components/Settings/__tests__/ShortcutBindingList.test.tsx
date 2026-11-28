@@ -488,14 +488,16 @@ describe('ShortcutBindingList (web fallback off macOS)', () => {
     fireEvent.keyUp(window, { key: 'End', code: 'End', shiftKey: true })
     expect(onChange).not.toHaveBeenCalled()
     fireEvent.keyUp(window, { key: 'Shift', code })
-    expect(onChange).toHaveBeenCalledExactlyOnceWith([{ primary: 'End', modifiers: ['Shift'] }])
+    expect(onChange).toHaveBeenCalledExactlyOnceWith([
+      { primary: 'End', modifiers: ['Shift'], pressOrder: ['Shift', 'End'] },
+    ])
   })
 
   it.each(['End', 'Shift'])('records End first even when %s is released first', (firstUp) => {
     vi.useFakeTimers()
     try {
       const onSaved = vi.fn()
-      render(<HotkeyRecorder value="Not set" onSaved={onSaved} />)
+      render(<HotkeyRecorder value="Not set" onSaved={onSaved} preserveOrder />)
 
       fireEvent.click(screen.getByRole('button', { name: 'Not set' }))
       fireEvent.keyDown(window, { key: 'End', code: 'End' })
@@ -503,7 +505,7 @@ describe('ShortcutBindingList (web fallback off macOS)', () => {
       expect(onSaved).not.toHaveBeenCalled()
       fireEvent.keyDown(window, { key: 'Shift', code: 'ShiftRight', shiftKey: true })
       fireEvent.keyDown(window, { key: 'End', code: 'End', shiftKey: true, repeat: true })
-      expect(screen.getByRole('button', { name: 'Shift + End' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'End → Shift' })).toBeInTheDocument()
 
       const release = (key: string) =>
         fireEvent.keyUp(window, {
@@ -514,23 +516,39 @@ describe('ShortcutBindingList (web fallback off macOS)', () => {
       release(firstUp)
       expect(onSaved).not.toHaveBeenCalled()
       release(firstUp === 'End' ? 'Shift' : 'End')
-      expect(onSaved).toHaveBeenCalledExactlyOnceWith('Shift+End')
+      expect(onSaved).toHaveBeenCalledExactlyOnceWith('Shift+End', ['End', 'Shift'])
     } finally {
       vi.useRealTimers()
     }
   })
 
-  it('cancels without saving when Escape is pressed during capture', () => {
-    const onSaved = vi.fn()
-    render(<HotkeyRecorder value="Not set" onSaved={onSaved} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Not set' }))
-    fireEvent.keyDown(window, { key: 'End' })
-    fireEvent.keyDown(window, { key: 'Escape' })
-    fireEvent.keyUp(window, { key: 'End' })
-    expect(onSaved).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Not set' })).toBeInTheDocument()
-    expect(tauri.resumeHotkey).toHaveBeenCalledTimes(1)
-  })
+  it.each(['dictation', 'translate', 'ask'] as const)(
+    'cancels a held %s chord without saving or resuming before release',
+    (role) => {
+      const onChange = vi.fn()
+      render(
+        <ShortcutBindingList
+          role={role}
+          label={role}
+          bindings={[f8]}
+          otherBindings={[]}
+          required={role === 'dictation'}
+          onChange={onChange}
+        />,
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'F8' }))
+      fireEvent.keyDown(window, { key: 'End' })
+      fireEvent.keyDown(window, { key: 'Shift', shiftKey: true })
+      fireEvent.keyDown(window, { key: 'Escape', shiftKey: true })
+      fireEvent.keyUp(window, { key: 'Escape', shiftKey: true })
+      fireEvent.keyUp(window, { key: 'Shift' })
+      expect(tauri.resumeHotkey).not.toHaveBeenCalled()
+      fireEvent.keyUp(window, { key: 'End' })
+      expect(onChange).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: 'F8' })).toBeInTheDocument()
+      expect(tauri.resumeHotkey).toHaveBeenCalledTimes(1)
+    },
+  )
 
   it('resumes global hotkeys when capture is abandoned by unmounting', () => {
     const { unmount } = render(

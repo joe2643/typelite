@@ -126,6 +126,7 @@
     "subtitle": "Press a shortcut anywhere, speak, and clean text lands where you're typing.",
     "takeTour": "Take the shortcut tour",
     "setup": {
+      "ordered": "Press the keys in the order shown and keep them held together.",
       "title": "Finish setup",
       "speech": "Speech recognition",
       "ai": "AI polish service",
@@ -982,6 +983,8 @@
     }
   },
   "shortcutCapture": {
+    "modifierFirst": "Press a modifier before a typing key.",
+    "useLeftAlt": "Use Left Alt for shortcuts. Right Alt is reserved for typing.",
     "modifierOnly": "Add another key to use a modifier as a shortcut. AltGr is reserved for typing.",
     "pressKeys": "Press keys…",
     "hint": "Hold the keys together, then release to save. Esc cancels.",

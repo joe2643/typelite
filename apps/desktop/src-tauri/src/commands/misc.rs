@@ -207,6 +207,10 @@ fn register_configured_shortcuts_guarded(
                 role: registered.role,
                 index: registered.index,
                 chord: registered.chord.clone(),
+                release_on_key_up: crate::hotkey::windows_release_trigger(
+                    registered.role,
+                    &hotkeys.dictation_mode,
+                ),
             })
             .collect();
         let handle = app.clone();

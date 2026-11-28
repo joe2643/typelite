@@ -66,6 +66,9 @@ pub struct SystemSceneOverride {
 pub struct ShortcutBinding {
     pub primary: String,
     pub modifiers: Vec<String>,
+    /// Press order of shortcuts recorded with overlapping keys on Windows.
+    #[serde(rename = "pressOrder", skip_serializing_if = "Vec::is_empty")]
+    pub press_order: Vec<String>,
 }
 
 impl Default for ShortcutBinding {
@@ -73,6 +76,7 @@ impl Default for ShortcutBinding {
         binding_from_hotkey_string(default_dictation_hotkey()).unwrap_or_else(|| Self {
             primary: "/".to_string(),
             modifiers: vec!["Ctrl".to_string()],
+            press_order: Vec::new(),
         })
     }
 }
@@ -111,6 +115,28 @@ impl ShortcutBinding {
         }
 
         modifiers.sort_by_key(|modifier| hotkey_modifier_rank(modifier));
+        if !self.press_order.is_empty() {
+            let keys: Vec<_> = modifiers.iter().chain(std::iter::once(&primary)).collect();
+            if self.press_order.len() < 2 || self.press_order.len() != keys.len() {
+                return false;
+            }
+            let mut ordered = Vec::with_capacity(keys.len());
+            for key in &self.press_order {
+                let Some(canonical) = keys.iter().find(|canonical| {
+                    canonical.eq_ignore_ascii_case(key)
+                        || normalize_hotkey_modifier(canonical)
+                            .zip(normalize_hotkey_modifier(key))
+                            .is_some_and(|(a, b)| a.0 == b.0)
+                }) else {
+                    return false;
+                };
+                if ordered.contains(canonical) {
+                    return false;
+                }
+                ordered.push(*canonical);
+            }
+            self.press_order = ordered.into_iter().cloned().collect();
+        }
         self.primary = primary;
         self.modifiers = modifiers;
         true
@@ -251,6 +277,18 @@ fn normalize_binding_list(bindings: &mut Vec<ShortcutBinding>) {
 /// `{modifiers: ["End"], primary: "RightShift"}` and `{modifiers: ["RightShift"],
 /// primary: "End"}` are the same shortcut.
 pub(crate) fn shortcut_binding_identity(binding: &ShortcutBinding) -> String {
+    if !binding.press_order.is_empty() {
+        let keys: Vec<_> = binding
+            .press_order
+            .iter()
+            .map(|key| match key.as_str() {
+                "Option" | "Alt" => "Alt",
+                "Command" | "Super" => "Super",
+                value => value,
+            })
+            .collect();
+        return keys.join(">");
+    }
     let mut parts: Vec<&str> = binding
         .modifiers
         .iter()
@@ -2163,7 +2201,11 @@ fn binding_from_hotkey_string(value: &str) -> Option<ShortcutBinding> {
     }
 
     modifiers.sort_by_key(|modifier| hotkey_modifier_rank(modifier));
-    Some(ShortcutBinding { primary, modifiers })
+    Some(ShortcutBinding {
+        primary,
+        modifiers,
+        press_order: Vec::new(),
+    })
 }
 
 fn normalize_optional_binding(binding: &mut Option<ShortcutBinding>) {
@@ -4500,6 +4542,7 @@ mod tests {
             Some(ShortcutBinding {
                 primary: "Shift".to_string(),
                 modifiers: Vec::new(),
+                press_order: Vec::new(),
             })
         );
 
@@ -4644,6 +4687,7 @@ mod tests {
             ShortcutBinding {
                 primary: ";".to_string(),
                 modifiers: vec!["Ctrl".to_string(), "Shift".to_string()],
+                press_order: Vec::new(),
             }
         );
         assert_eq!(
@@ -4651,6 +4695,7 @@ mod tests {
             Some(ShortcutBinding {
                 primary: ".".to_string(),
                 modifiers: vec!["Ctrl".to_string(), "Alt".to_string()],
+                press_order: Vec::new(),
             })
         );
         assert_eq!(config.hotkeys.dictation_mode, "toggle");
@@ -4712,6 +4757,7 @@ mod tests {
             Some(ShortcutBinding {
                 primary: "T".to_string(),
                 modifiers: vec!["Ctrl".to_string(), "Shift".to_string()],
+                press_order: Vec::new(),
             })
         );
         assert_eq!(
@@ -4719,6 +4765,7 @@ mod tests {
             Some(ShortcutBinding {
                 primary: "E".to_string(),
                 modifiers: vec!["Ctrl".to_string(), "Shift".to_string()],
+                press_order: Vec::new(),
             })
         );
         assert_eq!(
@@ -4726,6 +4773,7 @@ mod tests {
             Some(ShortcutBinding {
                 primary: "S".to_string(),
                 modifiers: vec!["Ctrl".to_string(), "Shift".to_string()],
+                press_order: Vec::new(),
             })
         );
         assert_eq!(
@@ -4733,6 +4781,7 @@ mod tests {
             Some(ShortcutBinding {
                 primary: "O".to_string(),
                 modifiers: vec!["Ctrl".to_string(), "Shift".to_string()],
+                press_order: Vec::new(),
             })
         );
     }
@@ -4817,10 +4866,12 @@ mod tests {
         let stored = ShortcutBinding {
             primary: "RightShift".to_string(),
             modifiers: vec!["End".to_string()],
+            press_order: Vec::new(),
         };
         let captured = ShortcutBinding {
             primary: "End".to_string(),
             modifiers: vec!["RightShift".to_string()],
+            press_order: Vec::new(),
         };
         assert_eq!(
             shortcut_binding_identity(&stored),

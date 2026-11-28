@@ -126,6 +126,7 @@
     "subtitle": "在任何地方按下快捷键说话，整洁的文字就会出现在你正在输入的地方。",
     "takeTour": "体验快捷键教程",
     "setup": {
+      "ordered": "请按显示的顺序按下各键，并保持同时按住。",
       "title": "完成设置",
       "speech": "语音识别",
       "ai": "AI 润色服务",
@@ -982,6 +983,8 @@
     }
   },
   "shortcutCapture": {
+    "modifierFirst": "请先按修饰键，再按输入键。",
+    "useLeftAlt": "请使用左 Alt 设置快捷键。右 Alt 保留用于输入文字。",
     "modifierOnly": "请搭配另一个键组成快捷键。AltGr 保留用于输入文字。",
     "pressKeys": "按下按键…",
     "hint": "同时按住按键，松开即保存。按 Esc 取消。",

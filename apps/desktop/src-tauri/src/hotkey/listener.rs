@@ -44,6 +44,14 @@ pub const MAX_CHORD_KEYS: usize = 3;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NativeChord {
     pub keys: Vec<u16>,
+    order: ChordOrder,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum ChordOrder {
+    Unordered,
+    PressOrder(Vec<u16>),
+    PrimaryLast(u16),
 }
 
 impl NativeChord {
@@ -54,19 +62,86 @@ impl NativeChord {
         }
         Some(Self {
             keys: keys.into_iter().collect(),
+            order: ChordOrder::Unordered,
         })
+    }
+
+    pub fn ordered(keys: Vec<u16>, primary_last: bool) -> Option<Self> {
+        let mut chord = Self::new(keys.iter().copied())?;
+        if chord.keys.len() != keys.len() {
+            return None;
+        }
+        chord.order = if primary_last {
+            ChordOrder::PrimaryLast(*keys.last()?)
+        } else {
+            ChordOrder::PressOrder(keys)
+        };
+        Some(chord)
+    }
+
+    pub fn conflicts_with(&self, other: &Self) -> bool {
+        if self.keys != other.keys {
+            return false;
+        }
+        match (&self.order, &other.order) {
+            (ChordOrder::PressOrder(a), ChordOrder::PressOrder(b)) => a == b,
+            (ChordOrder::PressOrder(a), ChordOrder::PrimaryLast(b))
+            | (ChordOrder::PrimaryLast(b), ChordOrder::PressOrder(a)) => a.last() == Some(b),
+            (ChordOrder::PrimaryLast(a), ChordOrder::PrimaryLast(b)) => a == b,
+            _ => true,
+        }
     }
 
     pub fn contains(&self, code: u16) -> bool {
         self.keys.binary_search(&code).is_ok()
     }
 
-    fn is_satisfied_by(&self, held: &BTreeSet<u16>) -> bool {
-        self.keys.iter().all(|code| held.contains(code))
+    fn is_satisfied_by(&self, held: &BTreeSet<u16>, pressed: &[u16]) -> bool {
+        if !self.keys.iter().all(|code| held.contains(code)) {
+            return false;
+        }
+        if self.order != ChordOrder::Unordered
+            && held.iter().any(|code| {
+                !self.contains(*code)
+                    && native_keys::windows_key_by_code(*code).is_some_and(|key| key.is_modifier)
+            })
+        {
+            return false;
+        }
+        let mut in_chord = pressed.iter().filter(|code| self.contains(**code));
+        match &self.order {
+            ChordOrder::Unordered => true,
+            ChordOrder::PressOrder(order) => in_chord.eq(order),
+            ChordOrder::PrimaryLast(primary) => in_chord.next_back() == Some(primary),
+        }
     }
 
-    fn is_strict_subset_of(&self, other: &NativeChord) -> bool {
+    pub(super) fn is_strict_subset_of(&self, other: &NativeChord) -> bool {
         self.keys.len() < other.keys.len() && self.keys.iter().all(|code| other.contains(*code))
+    }
+
+    fn allows_prefix(&self, prefix: impl Iterator<Item = u16>) -> bool {
+        match &self.order {
+            ChordOrder::Unordered => true,
+            ChordOrder::PressOrder(order) => prefix
+                .enumerate()
+                .all(|(index, code)| order.get(index) == Some(&code)),
+            ChordOrder::PrimaryLast(primary) => !prefix.into_iter().any(|code| code == *primary),
+        }
+    }
+
+    pub(super) fn has_ordered_prefix(&self, prefix: &Self) -> bool {
+        if !prefix.is_strict_subset_of(self) {
+            return false;
+        }
+        match &self.order {
+            ChordOrder::PressOrder(order) => {
+                let first = &order[..prefix.keys.len()];
+                prefix.is_satisfied_by(&first.iter().copied().collect(), first)
+            }
+            ChordOrder::PrimaryLast(primary) => !prefix.contains(*primary),
+            ChordOrder::Unordered => prefix.order != ChordOrder::Unordered,
+        }
     }
 }
 
@@ -113,6 +188,7 @@ pub struct NativeHotkeyBinding {
     pub role: crate::hotkey::HotkeyRole,
     pub index: usize,
     pub chord: NativeChord,
+    pub release_on_key_up: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,6 +270,7 @@ pub type KeystrokeObserver = Arc<dyn Fn() + Send + Sync + 'static>;
 pub struct ChordMatcher {
     bindings: Vec<NativeHotkeyBinding>,
     held: BTreeSet<u16>,
+    press_order: Vec<u16>,
     active: Vec<usize>,
     deferred: Vec<usize>,
     swallowed: BTreeSet<u16>,
@@ -224,6 +301,7 @@ impl ChordMatcher {
         Self {
             bindings,
             held: BTreeSet::new(),
+            press_order: Vec::new(),
             active: Vec::new(),
             deferred: Vec::new(),
             swallowed: BTreeSet::new(),
@@ -334,10 +412,16 @@ impl ChordMatcher {
     /// True when another live binding has a larger chord that contains binding `index`.
     fn has_live_superset(&self, index: usize, live: &[bool]) -> bool {
         let chord = &self.bindings[index].chord;
-        self.bindings
-            .iter()
-            .zip(live)
-            .any(|(other, live)| *live && chord.is_strict_subset_of(&other.chord))
+        self.bindings.iter().zip(live).any(|(other, live)| {
+            *live
+                && chord.is_strict_subset_of(&other.chord)
+                && other.chord.allows_prefix(
+                    self.press_order
+                        .iter()
+                        .copied()
+                        .filter(|code| chord.contains(*code)),
+                )
+        })
     }
 
     /// Plan `onboarding-shortcut-gate`: log (debug, role only) when this press completes a
@@ -351,7 +435,7 @@ impl ChordMatcher {
                 && !is_recording_only(binding)
                 && !gate(binding.role)
                 && binding.chord.contains(code)
-                && binding.chord.is_satisfied_by(&self.held)
+                && binding.chord.is_satisfied_by(&self.held, &self.press_order)
         });
         if let Some((binding, _)) = gated {
             tracing::debug!(
@@ -387,6 +471,7 @@ impl ChordMatcher {
         }
         self.deferred.clear();
         self.held.clear();
+        self.press_order.clear();
         self.swallowed.clear();
         self.cancel_key_down = false;
     }
@@ -409,6 +494,7 @@ impl ChordMatcher {
             return always_swallow || self.swallowed.contains(&code);
         }
         self.held.insert(code);
+        self.press_order.push(code);
         // A stop key counts only when it is pressed alone: any other key going down while it
         // waits for its release (Ctrl + C during a recording) drops it.
         let bindings = &self.bindings;
@@ -438,7 +524,7 @@ impl ChordMatcher {
         let bindings = &self.bindings;
         self.deferred
             .retain(|deferred| !bindings[*deferred].chord.is_strict_subset_of(&chord));
-        if self.has_live_superset(index, &live) {
+        if self.bindings[index].release_on_key_up || self.has_live_superset(index, &live) {
             if !self.deferred.contains(&index) {
                 self.deferred.push(index);
             }
@@ -454,6 +540,7 @@ impl ChordMatcher {
         if !self.held.remove(&code) {
             return swallow;
         }
+        self.press_order.retain(|held| *held != code);
 
         let (fire, keep): (Vec<usize>, Vec<usize>) = self
             .deferred
@@ -488,7 +575,7 @@ impl ChordMatcher {
         for (index, binding) in self.bindings.iter().enumerate() {
             if !live[index]
                 || !binding.chord.contains(code)
-                || !binding.chord.is_satisfied_by(&self.held)
+                || !binding.chord.is_satisfied_by(&self.held, &self.press_order)
             {
                 continue;
             }
@@ -680,11 +767,11 @@ impl NativeHotkeyRuntime {
         handler: NativeHotkeyHandler,
     ) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = inner.monitor.take();
 
         let cancel_code = platform_cancel_keycode();
         let cancel_gate = cancel_gate.filter(|_| cancel_code.is_some());
         if bindings.is_empty() && cancel_gate.is_none() {
+            let _ = inner.monitor.take();
             return Ok(());
         }
 
@@ -698,6 +785,16 @@ impl NativeHotkeyRuntime {
         if let Some(observer) = keystrokes {
             matcher = matcher.with_keystroke_observer(observer);
         }
+        #[cfg(target_os = "windows")]
+        if let Some(monitor) = inner
+            .monitor
+            .as_ref()
+            .filter(|monitor| monitor.is_running())
+        {
+            monitor.replace_hotkeys(matcher, handler);
+            return Ok(());
+        }
+        let _ = inner.monitor.take();
         inner.monitor = Some(platform::PlatformNativeMonitor::start(matcher, handler)?);
         Ok(())
     }
@@ -707,6 +804,15 @@ impl NativeHotkeyRuntime {
     /// (Accessibility permission missing) or on platforms without capture support.
     pub fn start_capture(&self, handler: ShortcutCaptureHandler) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(target_os = "windows")]
+        if let Some(monitor) = inner
+            .monitor
+            .as_ref()
+            .filter(|monitor| monitor.is_running())
+        {
+            monitor.replace_capture(handler);
+            return Ok(());
+        }
         let _ = inner.monitor.take();
         inner.monitor = Some(platform::PlatformNativeMonitor::start_capture(handler)?);
         Ok(())
@@ -714,6 +820,11 @@ impl NativeHotkeyRuntime {
 
     pub fn pause(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(target_os = "windows")]
+        if let Some(monitor) = &inner.monitor {
+            monitor.suspend();
+            return;
+        }
         let _ = inner.monitor.take();
     }
 }
@@ -762,6 +873,7 @@ mod tests {
             role,
             index: 0,
             chord: NativeChord::new(keys.iter().copied()).unwrap(),
+            release_on_key_up: false,
         }
     }
 
@@ -826,6 +938,49 @@ mod tests {
     }
 
     use ShortcutState::{Pressed, Released};
+
+    #[test]
+    fn windows_ordered_toggle_prefers_the_full_chord_and_fires_once_on_release() {
+        let end = native_keys::WIN_VK_END;
+        let shift = 0xA0;
+        let native = |role, keys| NativeHotkeyBinding {
+            role,
+            index: 0,
+            chord: NativeChord::ordered(keys, false).unwrap(),
+            release_on_key_up: true,
+        };
+        let bindings = vec![
+            native(HotkeyRole::Dictation, vec![end]),
+            native(HotkeyRole::TranslateSelection, vec![end, shift]),
+            native(HotkeyRole::Ask, vec![shift, end]),
+        ];
+        for (first, second, role) in [
+            (end, shift, HotkeyRole::TranslateSelection),
+            (shift, end, HotkeyRole::Ask),
+        ] {
+            for (first_up, second_up) in [(first, second), (second, first)] {
+                let mut matcher = ChordMatcher::new(bindings.clone());
+                let (pressed, _) = run(
+                    &mut matcher,
+                    &[down(first), repeat(first), down(second), repeat(second)],
+                );
+                assert!(pressed.is_empty());
+                assert_eq!(
+                    run(&mut matcher, &[up(first_up), up(second_up)]).0,
+                    vec![(role, Pressed), (role, Released)],
+                );
+            }
+        }
+        let mut matcher = ChordMatcher::new(bindings);
+        assert!(run(&mut matcher, &[down(end), repeat(end)]).0.is_empty());
+        assert_eq!(
+            run(&mut matcher, &[up(end)]).0,
+            vec![
+                (HotkeyRole::Dictation, Pressed),
+                (HotkeyRole::Dictation, Released)
+            ]
+        );
+    }
 
     #[test]
     fn repeated_press_edges_fire_once() {
@@ -1044,6 +1199,7 @@ mod tests {
                 role: registered.role,
                 index: registered.index,
                 chord: registered.chord.clone(),
+                release_on_key_up: false,
             })
             .collect();
         let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));

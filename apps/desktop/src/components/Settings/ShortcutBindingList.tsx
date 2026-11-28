@@ -12,7 +12,9 @@ import {
   hotkeyBindingIdentity,
   hotkeyFromCapturedKeys,
   isMacPlatform,
+  isTypingKeyName,
   isWindowsPlatform,
+  shortcutBindingsConflict,
 } from '../../stores/appStore'
 import type { HotkeyRole, ShortcutCaptureEvent } from '../../lib/tauri'
 import type { ShortcutBinding } from '../../stores/appStore'
@@ -64,8 +66,10 @@ interface HotkeyRecorderProps {
    * With `keycaps` it is only read by screen readers.
    */
   value: string
-  onSaved: (hotkey: string) => void
-  validateHotkey?: (hotkey: string) => string | null
+  onSaved: (hotkey: string, pressOrder?: string[]) => void
+  validateHotkey?: (hotkey: string, pressOrder?: string[]) => string | null
+  preserveOrder?: boolean
+  ordered?: boolean
   disabled?: boolean
   autoStart?: boolean
   onCancel?: () => void
@@ -86,10 +90,12 @@ function IdleValue({
   value,
   keycaps,
   large = false,
+  ordered = false,
 }: {
   value: string
   keycaps?: string[]
   large?: boolean
+  ordered?: boolean
 }) {
   if (!keycaps || keycaps.length === 0) return <>{value}</>
   return (
@@ -101,7 +107,9 @@ function IdleValue({
       >
         {keycaps.map((key, index) => (
           <span key={`${key}-${index}`} className="inline-flex items-center gap-2">
-            {large && index > 0 && <span className="text-[16px] text-text-tertiary">+</span>}
+            {index > 0 && (large || ordered) && (
+              <span className="text-text-tertiary">{ordered ? '→' : '+'}</span>
+            )}
             <KeyCap name={key} className={large ? 'kbd kbd-large' : 'kbd'} />
           </span>
         ))}
@@ -312,14 +320,34 @@ function NativeHotkeyRecorder({
 }
 
 interface WindowsCaptureChord {
-  held: Set<string>
+  held: Map<string, string>
   primary: string | null
   candidate: string | null
+  pressOrder: string[]
   releasing: boolean
+  cancelled: boolean
 }
 
 function emptyWindowsChord(): WindowsCaptureChord {
-  return { held: new Set(), primary: null, candidate: null, releasing: false }
+  return {
+    held: new Map(),
+    primary: null,
+    candidate: null,
+    pressOrder: [],
+    releasing: false,
+    cancelled: false,
+  }
+}
+
+const WEB_KEY_NAMES: Record<string, string> = {
+  Control: 'Ctrl',
+  ' ': 'Space',
+  ArrowUp: 'Up',
+  ArrowDown: 'Down',
+  ArrowLeft: 'Left',
+  ArrowRight: 'Right',
+  '。': '.',
+  '?': '/',
 }
 
 /** Fallback for Windows/Linux: records web keyboard events (no Fn or side-specific bindings). */
@@ -332,6 +360,8 @@ function WebHotkeyRecorder({
   onCancel,
   keycaps,
   large = false,
+  preserveOrder = false,
+  ordered = false,
 }: HotkeyRecorderProps) {
   const { t } = useTranslation()
   const isMac = isMacPlatform()
@@ -352,20 +382,21 @@ function WebHotkeyRecorder({
   }, [])
 
   const confirmHotkey = useCallback(
-    (hotkey: string) => {
+    (hotkey: string, pressOrder?: string[]) => {
       clearTimer()
       recordingRef.current = false
       setRecording(false)
       setModifierHint(null)
       setPending(null)
-      const validationError = validateHotkey?.(hotkey)
+      const validationError = validateHotkey?.(hotkey, pressOrder)
       if (validationError) {
         setError(validationError)
         resumeHotkey().catch((resumeError) => setError(String(resumeError)))
         return
       }
       setError(null)
-      onSaved(hotkey)
+      if (pressOrder) onSaved(hotkey, pressOrder)
+      else onSaved(hotkey)
       resumeHotkey().catch((resumeError) => setError(String(resumeError)))
     },
     [clearTimer, onSaved, validateHotkey],
@@ -424,19 +455,23 @@ function WebHotkeyRecorder({
       const modifier = WEB_MODIFIER_KEYS.has(event.key)
       const altGraph = event.key === 'AltGraph' || event.getModifierState('AltGraph')
       const chord = windowsChord.current
+      let eventName = WEB_KEY_NAMES[event.key] || event.key
+      if (eventName.length === 1) eventName = eventName.toUpperCase()
       if (windows) {
+        const keyId = event.code || event.key
+        if (chord.cancelled || event.repeat || chord.held.has(keyId)) return
+        chord.held.set(keyId, eventName)
         if (event.key === 'Escape') {
-          cancelRecording()
+          chord.cancelled = true
+          setPending(null)
+          setModifierHint(null)
           return
         }
-        const keyId = event.code || event.key
-        if (event.repeat || chord.held.has(keyId)) return
-        chord.held.add(keyId)
-        if (altGraph) {
+        if (altGraph || (preserveOrder && event.code === 'AltRight' && event.key === 'Alt')) {
           chord.candidate = null
           chord.releasing = true
           setPending(null)
-          setError(t('shortcutCapture.modifierOnly'))
+          setError(t(altGraph ? 'shortcutCapture.modifierOnly' : 'shortcutCapture.useLeftAlt'))
           return
         }
         if (chord.releasing || (chord.primary && !modifier)) return
@@ -448,27 +483,7 @@ function WebHotkeyRecorder({
       }
 
       setModifierHint(null)
-      const keyMap: Record<string, string> = {
-        ' ': 'Space',
-        Tab: 'Tab',
-        Enter: 'Enter',
-        Backspace: 'Backspace',
-        Escape: 'Escape',
-        Delete: 'Delete',
-        Insert: 'Insert',
-        Home: 'Home',
-        End: 'End',
-        PageUp: 'PageUp',
-        PageDown: 'PageDown',
-        ArrowUp: 'Up',
-        ArrowDown: 'Down',
-        ArrowLeft: 'Left',
-        ArrowRight: 'Right',
-        '。': '.',
-        '?': '/',
-      }
-      let keyName = windows && chord.primary ? chord.primary : keyMap[event.key] || event.key
-      if (keyName.length === 1) keyName = keyName.toUpperCase()
+      const keyName = windows && chord.primary ? chord.primary : eventName
       if (windows) chord.primary = keyName
       if (altGraph || (parts.length === 0 && !STANDALONE_KEYS.has(keyName))) {
         clearTimer()
@@ -483,6 +498,16 @@ function WebHotkeyRecorder({
 
       parts.push(keyName)
       const combo = parts.join('+')
+      if (windows && preserveOrder) {
+        const order = [...new Set(chord.held.values())].filter((key) => parts.includes(key))
+        if (order.length > 1 && isTypingKeyName(order[0])) {
+          chord.candidate = null
+          setPending(null)
+          setError(t('shortcutCapture.modifierFirst'))
+          return
+        }
+        chord.pressOrder = order.length > 1 && order.length === parts.length ? order : []
+      }
       setError(null)
       setPending(combo)
       if (windows) {
@@ -492,7 +517,7 @@ function WebHotkeyRecorder({
       if (autoConfirmTimer.current) clearTimeout(autoConfirmTimer.current)
       autoConfirmTimer.current = setTimeout(() => confirmHotkey(combo), 1500)
     },
-    [cancelRecording, clearTimer, confirmHotkey, isMac, t, windows],
+    [clearTimer, confirmHotkey, isMac, preserveOrder, t, windows],
   )
 
   useEffect(() => {
@@ -508,12 +533,17 @@ function WebHotkeyRecorder({
         // Keep the overlapping chord intact if any of its keys is released first.
         chord.releasing ||= chord.candidate !== null
         if (chord.held.size > 0) return
-        const { candidate } = chord
+        const { candidate, pressOrder, cancelled, releasing } = chord
         windowsChord.current = emptyWindowsChord()
-        if (candidate) {
-          confirmHotkey(candidate)
+        if (cancelled) {
+          cancelRecording()
           return
         }
+        if (candidate) {
+          confirmHotkey(candidate, pressOrder.length ? pressOrder : undefined)
+          return
+        }
+        if (releasing) return
       }
       if (
         WEB_MODIFIER_KEYS.has(event.key) &&
@@ -559,15 +589,24 @@ function WebHotkeyRecorder({
           {recording ? (
             pending ? (
               <IdleValue
-                value={describeHotkey(pending)}
-                keycaps={pending.split('+')}
+                value={
+                  windows && windowsChord.current.pressOrder.length
+                    ? windowsChord.current.pressOrder.map((key) => describeHotkey(key)).join(' → ')
+                    : describeHotkey(pending)
+                }
+                keycaps={
+                  windows && windowsChord.current.pressOrder.length
+                    ? windowsChord.current.pressOrder
+                    : pending.split('+')
+                }
                 large={large}
+                ordered={windows && windowsChord.current.pressOrder.length > 0}
               />
             ) : (
               modifierHint || t('settings.pressKeyCombination')
             )
           ) : (
-            <IdleValue value={value} keycaps={keycaps} large={large} />
+            <IdleValue value={value} keycaps={keycaps} large={large} ordered={ordered} />
           )}
         </button>
         {recording && onCancel && (
@@ -662,19 +701,20 @@ export function ShortcutBindingList({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [closeMenu, menuIndex])
 
-  const validate = (hotkey: string, editingIndex: number | null) => {
-    const candidate = bindingFromHotkey(hotkey)
+  const validate = (hotkey: string, editingIndex: number | null, pressOrder?: string[]) => {
+    const candidate = bindingFromHotkey(hotkey, pressOrder)
     if (!candidate) return t('shortcutCapture.invalid')
-    const identity = bindingIdentity(candidate)
     const ownConflicts = bindings.some(
-      (binding, index) => index !== editingIndex && bindingIdentity(binding) === identity,
+      (binding, index) => index !== editingIndex && shortcutBindingsConflict(binding, candidate),
     )
-    const externalConflict = otherBindings.some((binding) => bindingIdentity(binding) === identity)
+    const externalConflict = otherBindings.some((binding) =>
+      shortcutBindingsConflict(binding, candidate),
+    )
     return ownConflicts || externalConflict ? t('shortcutCapture.conflict') : null
   }
 
-  const saveAt = (index: number, hotkey: string) => {
-    const binding = bindingFromHotkey(hotkey)
+  const saveAt = (index: number, hotkey: string, pressOrder?: string[]) => {
+    const binding = bindingFromHotkey(hotkey, pressOrder)
     if (!binding) return
     onChange(bindings.map((current, currentIndex) => (currentIndex === index ? binding : current)))
   }
@@ -701,11 +741,13 @@ export function ShortcutBindingList({
             >
               <div className="min-w-0 flex-1">
                 <HotkeyRecorder
+                  preserveOrder
+                  ordered={isWindowsPlatform() && !!binding.pressOrder?.length}
                   value={describeBinding(binding)}
                   keycaps={showKeycaps ? bindingKeyNames(binding) : undefined}
                   disabled={disabled}
-                  validateHotkey={(hotkey) => validate(hotkey, index)}
-                  onSaved={(hotkey) => saveAt(index, hotkey)}
+                  validateHotkey={(hotkey, order) => validate(hotkey, index, order)}
+                  onSaved={(hotkey, order) => saveAt(index, hotkey, order)}
                 />
                 {bindings.length > 1 && index === 0 && (
                   <p className="mt-0.5 text-[10px] text-text-tertiary">
@@ -765,13 +807,14 @@ export function ShortcutBindingList({
 
           {adding && !atLimit && (
             <HotkeyRecorder
+              preserveOrder
               value=""
               disabled={disabled}
               autoStart
               onCancel={() => setAdding(false)}
-              validateHotkey={(hotkey) => validate(hotkey, null)}
-              onSaved={(hotkey) => {
-                const binding = bindingFromHotkey(hotkey)
+              validateHotkey={(hotkey, order) => validate(hotkey, null, order)}
+              onSaved={(hotkey, order) => {
+                const binding = bindingFromHotkey(hotkey, order)
                 if (!binding) return
                 setAdding(false)
                 onChange([...bindings, binding])

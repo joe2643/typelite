@@ -541,6 +541,7 @@ mod tests {
         next.hotkeys.dictation_bindings = vec![storage::ShortcutBinding {
             primary: "F13".to_string(),
             modifiers: vec![],
+            press_order: Vec::new(),
         }];
 
         let patch = config_patch_between(&previous, &next);
@@ -651,10 +652,12 @@ mod tests {
         config.hotkeys.dictation = storage::ShortcutBinding {
             primary: ";".to_string(),
             modifiers: vec!["shift".to_string(), "control".to_string()],
+            press_order: Vec::new(),
         };
         config.hotkeys.ask = Some(storage::ShortcutBinding {
             primary: ".".to_string(),
             modifiers: vec!["control".to_string()],
+            press_order: Vec::new(),
         });
         config.hotkeys.dictation_mode = "toggle".to_string();
 

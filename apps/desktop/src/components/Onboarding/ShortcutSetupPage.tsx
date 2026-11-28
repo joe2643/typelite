@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { RotateCw } from 'lucide-react'
 import {
@@ -6,6 +6,7 @@ import {
   describeBinding,
   hotkeyBindingIdentity,
   isWindowsPlatform,
+  shortcutBindingsConflict,
   useAppStore,
 } from '../../stores/appStore'
 import type { HotkeyConfig, HotkeyMode, ShortcutBinding } from '../../stores/appStore'
@@ -30,6 +31,7 @@ export function ShortcutSetupPage({ role }: { role: ShortcutRole }) {
   const hotkeys = useAppStore((s) => s.config.hotkeys)
   const updateConfig = useAppStore((s) => s.updateConfig)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const saveVersion = useRef(0)
   const live = useLiveShortcuts()
 
   const bindings = roleBindings(hotkeys, role)
@@ -49,28 +51,34 @@ export function ShortcutSetupPage({ role }: { role: ShortcutRole }) {
       ),
     )
 
-  const validate = (hotkey: string) => {
-    const candidate = bindingFromHotkey(hotkey)
+  const validate = (hotkey: string, order?: string[]) => {
+    const candidate = bindingFromHotkey(hotkey, order)
     if (!candidate) return t('shortcutCapture.invalid')
-    const identity = hotkeyBindingIdentity(candidate)
-    return otherBindings.some((binding) => hotkeyBindingIdentity(binding) === identity)
+    return otherBindings.some((binding) => shortcutBindingsConflict(binding, candidate))
       ? t('shortcutCapture.conflict')
       : null
   }
 
   const saveHotkeys = async (next: HotkeyConfig) => {
+    const version = ++saveVersion.current
+    const previous = useAppStore.getState().config.hotkeys
     updateConfig({ hotkeys: next })
     setSaveError(null)
     try {
       await persistConfig()
-      await resumeHotkey()
     } catch (error) {
-      setSaveError(String(error))
+      if (version === saveVersion.current) {
+        updateConfig({ hotkeys: previous })
+        setSaveError(String(error))
+      }
+      return
     }
+    if (version !== saveVersion.current) return
+    await resumeHotkey().catch((error) => setSaveError(String(error)))
   }
 
-  const save = async (hotkey: string) => {
-    const binding = bindingFromHotkey(hotkey)
+  const save = async (hotkey: string, order?: string[]) => {
+    const binding = bindingFromHotkey(hotkey, order)
     if (!binding) return
     const identity = hotkeyBindingIdentity(binding)
     // Replace the primary shortcut; keep any extra ones from Settings.
@@ -94,10 +102,12 @@ export function ShortcutSetupPage({ role }: { role: ShortcutRole }) {
       <div className="tutorial-card flex flex-col items-center gap-2.5 px-4 pt-[18px] pb-3.5">
         <HotkeyRecorder
           large
+          preserveOrder
+          ordered={windows && !!current?.pressOrder?.length}
           value={current ? describeBinding(current) : t('onboarding.setup.notSet')}
           keycaps={keys}
           validateHotkey={validate}
-          onSaved={(hotkey) => void save(hotkey)}
+          onSaved={(hotkey, order) => void save(hotkey, order)}
         />
         {offerRecordingMode && (
           <SegmentedControl
@@ -115,6 +125,7 @@ export function ShortcutSetupPage({ role }: { role: ShortcutRole }) {
             text={t(`onboarding.setup.hint.${hint}`, KEY_TOKENS)}
             keys={{ stop: keys.slice(0, 1) }}
           />{' '}
+          {windows && current?.pressOrder?.length ? t('onboarding.setup.ordered') + ' ' : ''}
           {t('onboarding.setup.change')}
         </p>
       </div>

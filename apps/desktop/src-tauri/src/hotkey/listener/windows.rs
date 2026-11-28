@@ -34,6 +34,7 @@ static HOOK_CONTEXT: AtomicPtr<CallbackContext> = AtomicPtr::new(ptr::null_mut()
 pub(super) struct PlatformNativeMonitor {
     thread_id: u32,
     thread: Option<thread::JoinHandle<()>>,
+    context: Arc<CallbackContext>,
 }
 
 struct WindowsStartupState {
@@ -69,6 +70,7 @@ impl WindowsStartupState {
 }
 
 enum HookMode {
+    Suspended,
     Hotkeys {
         matcher: ChordMatcher,
         handler: NativeHotkeyHandler,
@@ -106,13 +108,50 @@ impl PlatformNativeMonitor {
         })
     }
 
+    pub fn is_running(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_some_and(|thread| !thread.is_finished())
+    }
+
+    pub fn replace_hotkeys(&self, matcher: ChordMatcher, handler: NativeHotkeyHandler) {
+        self.replace_mode(HookMode::Hotkeys { matcher, handler });
+    }
+
+    pub fn replace_capture(&self, handler: ShortcutCaptureHandler) {
+        self.replace_mode(HookMode::Capture {
+            capture: CaptureState::default(),
+            handler,
+        });
+    }
+
+    pub fn suspend(&self) {
+        self.replace_mode(HookMode::Suspended);
+    }
+
+    fn replace_mode(&self, mode: HookMode) {
+        self.context
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .mode = mode;
+    }
+
     fn spawn_hook(mode: HookMode) -> Result<Self, String> {
         let (status_tx, status_rx) = mpsc::channel();
         let startup = Arc::new(WindowsStartupState::new());
         let thread_startup = Arc::clone(&startup);
+        let context = Arc::new(CallbackContext {
+            state: Mutex::new(HookState {
+                mode,
+                held_vks: BTreeSet::new(),
+            }),
+            hook: Mutex::new(None),
+        });
+        let thread_context = Arc::clone(&context);
         let thread = thread::Builder::new()
             .name("munia-native-hotkey-win".to_string())
-            .spawn(move || run_keyboard_hook_loop(mode, thread_startup, status_tx))
+            .spawn(move || run_keyboard_hook_loop(thread_context, thread_startup, status_tx))
             .map_err(|error| {
                 format!("Failed to spawn Windows native hotkey monitor thread: {error}")
             })?;
@@ -121,6 +160,7 @@ impl PlatformNativeMonitor {
             Ok(Ok(thread_id)) => Ok(Self {
                 thread_id,
                 thread: Some(thread),
+                context,
             }),
             Ok(Err(error)) => {
                 startup.cancel();
@@ -159,7 +199,7 @@ impl Drop for PlatformNativeMonitor {
 }
 
 fn run_keyboard_hook_loop(
-    mode: HookMode,
+    owned_context: Arc<CallbackContext>,
     startup: Arc<WindowsStartupState>,
     status_tx: mpsc::Sender<Result<u32, String>>,
 ) {
@@ -177,13 +217,7 @@ fn run_keyboard_hook_loop(
             return;
         }
 
-        let context = Box::into_raw(Box::new(CallbackContext {
-            state: Mutex::new(HookState {
-                mode,
-                held_vks: BTreeSet::new(),
-            }),
-            hook: Mutex::new(None),
-        }));
+        let context = Arc::as_ptr(&owned_context).cast_mut();
         HOOK_CONTEXT.store(context, AtomicOrdering::SeqCst);
 
         // Global low-level hooks should be installed with the current module handle.
@@ -197,7 +231,6 @@ fn run_keyboard_hook_loop(
                 AtomicOrdering::SeqCst,
                 AtomicOrdering::SeqCst,
             );
-            drop(Box::from_raw(context));
             let _ = status_tx.send(Err(format!(
                 "Failed to resolve Windows module handle for native hotkey hook: Win32 error {error}"
             )));
@@ -212,7 +245,6 @@ fn run_keyboard_hook_loop(
                 AtomicOrdering::SeqCst,
                 AtomicOrdering::SeqCst,
             );
-            drop(Box::from_raw(context));
             let _ = status_tx.send(Err(format!(
                 "Failed to install Windows native hotkey keyboard hook: Win32 error {}",
                 GetLastError()
@@ -267,7 +299,6 @@ unsafe fn cleanup_context(context: *mut CallbackContext) {
         AtomicOrdering::SeqCst,
         AtomicOrdering::SeqCst,
     );
-    drop(Box::from_raw(context));
 }
 
 unsafe extern "system" fn low_level_keyboard_proc(
@@ -333,6 +364,7 @@ fn dispatch_keyboard_event(vk_code: u32, message: WPARAM) -> bool {
         };
 
         match &mut state.mode {
+            HookMode::Suspended => return false,
             HookMode::Hotkeys { matcher, handler } => {
                 let Some(key) = key else {
                     return false;

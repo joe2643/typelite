@@ -126,6 +126,7 @@
     "subtitle": "Pulsa un atajo en cualquier lugar, habla y el texto limpio aparece donde escribes.",
     "takeTour": "Recorrer los atajos",
     "setup": {
+      "ordered": "Pulsa las teclas en el orden indicado y mantenlas pulsadas juntas.",
       "title": "Termina la configuración",
       "speech": "Reconocimiento de voz",
       "ai": "Servicio de pulido con IA",
@@ -982,6 +983,8 @@
     }
   },
   "shortcutCapture": {
+    "modifierFirst": "Pulsa un modificador antes de una tecla de escritura.",
+    "useLeftAlt": "Usa Alt izquierdo para los atajos. Alt derecho se reserva para escribir.",
     "modifierOnly": "Añade otra tecla para usar un modificador en un atajo. AltGr se reserva para escribir.",
     "pressKeys": "Pulsa las teclas…",
     "hint": "Mantén las teclas a la vez y suelta para guardar. Esc cancela.",
