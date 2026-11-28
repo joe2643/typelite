@@ -97,6 +97,7 @@ beforeEach(() => {
   useAppStore.setState(useAppStore.getInitialState())
   listeners.clear()
   vi.clearAllMocks()
+  Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel', configurable: true })
   vi.mocked(tauri.resumeHotkey).mockResolvedValue(undefined)
   const end = bindingFromHotkey('End')!
   const fnShift = bindingFromHotkey('Fn+LeftShift')!
@@ -233,6 +234,22 @@ describe('Exercise page states (plan tutorial-one-page)', () => {
 })
 
 describe('Translate exercises', () => {
+  it('shows the modifier first and repeats the full Translate chord on Windows', async () => {
+    Object.defineProperty(window.navigator, 'platform', { value: 'Win32', configurable: true })
+    const { hotkeys } = useAppStore.getState().config
+    const shiftEnd = bindingFromHotkey('Shift+End')!
+    useAppStore.getState().updateConfig({
+      hotkeys: { ...hotkeys, translate: shiftEnd, translateBindings: [shiftEnd] },
+    })
+    setTargets(['en', 'ja'])
+    await renderExercise('speakTranslate')
+
+    expect(text(instruction())).toBe('Press Shift + End, read the line, press Shift + End again.')
+    expect(screen.queryByTestId('legend-switch')).not.toBeInTheDocument()
+    emit('pipeline:voice_mode', 'translate')
+    expect(text(line())).toBe('Listening… press Shift + End again when you finish.')
+  })
+
   it('shows the Start · Switch language · Stop legend and a Cantonese line for English', async () => {
     const { onPassed } = await renderExercise('speakTranslate')
 

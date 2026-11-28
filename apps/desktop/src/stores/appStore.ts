@@ -988,6 +988,15 @@ export function describeHotkey(value: string | string[]): string {
  * `{modifiers: ["RightShift"], primary: "End"}` both give `["End", "RightShift"]`.
  */
 export function bindingKeyNames(binding: ShortcutBinding): string[] {
+  // Win32 RegisterHotKey expects generic modifiers to be down before the primary key.
+  if (
+    isWindowsPlatform() &&
+    binding.modifiers.every((key) =>
+      ['Ctrl', 'Shift', 'Alt', 'Option', 'Super', 'Command'].includes(key),
+    )
+  ) {
+    return [...binding.modifiers, binding.primary]
+  }
   const rank = (key: string) => {
     const index = modifierOrder.indexOf(key)
     return index === -1 ? modifierOrder.length : index

@@ -35,8 +35,11 @@ export function ShortcutSetupPage({ role }: { role: ShortcutRole }) {
   const bindings = roleBindings(hotkeys, role)
   const current = bindings[0] ?? null
   const keys = bindingKeys(current)
-  const hint = role === 'dictation' && hotkeys.dictationMode === 'hold' ? 'dictationHold' : role
-  const offerRecordingMode = role === 'dictation' && isWindowsPlatform()
+  const windows = isWindowsPlatform()
+  const hintRole = windows && role === 'translate' ? 'dictation' : role
+  const hint =
+    hintRole === 'dictation' && hotkeys.dictationMode === 'hold' ? 'dictationHold' : hintRole
+  const offerRecordingMode = role === 'dictation' && windows
 
   const otherBindings = SHORTCUT_ROLES.filter((other) => other !== role)
     .flatMap((other) => roleBindings(hotkeys, other))

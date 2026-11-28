@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
-import { useAppStore } from '../../stores/appStore'
+import { isWindowsPlatform, useAppStore } from '../../stores/appStore'
 import type { TranslationConfig } from '../../stores/appStore'
 import { MAX_TRANSLATION_TARGETS, TARGET_LANGUAGES, targetLanguageLabel } from '../../lib/constants'
 import { KeyText } from './KeyCaps'
@@ -115,7 +115,7 @@ export function TranslateLanguages({ onError }: { onError: (error: string | null
         <p className="m-0 text-center text-[12px] leading-[1.8] text-text-secondary">
           <PreviewCaption
             count={targets.length}
-            switchKey={switchBinding ? bindingKeys(switchBinding) : null}
+            switchKey={switchBinding && !isWindowsPlatform() ? bindingKeys(switchBinding) : null}
           />
         </p>
       </div>

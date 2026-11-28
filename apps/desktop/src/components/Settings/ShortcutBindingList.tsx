@@ -12,6 +12,7 @@ import {
   hotkeyBindingIdentity,
   hotkeyFromCapturedKeys,
   isMacPlatform,
+  isWindowsPlatform,
 } from '../../stores/appStore'
 import type { HotkeyRole, ShortcutCaptureEvent } from '../../lib/tauri'
 import type { ShortcutBinding } from '../../stores/appStore'
@@ -310,7 +311,18 @@ function NativeHotkeyRecorder({
   )
 }
 
-/** Fallback for Windows/Linux: records from web `keydown` events (no Fn, no left/right). */
+interface WindowsCaptureChord {
+  held: Set<string>
+  primary: string | null
+  candidate: string | null
+  releasing: boolean
+}
+
+function emptyWindowsChord(): WindowsCaptureChord {
+  return { held: new Set(), primary: null, candidate: null, releasing: false }
+}
+
+/** Fallback for Windows/Linux: records web keyboard events (no Fn or side-specific bindings). */
 function WebHotkeyRecorder({
   value,
   onSaved,
@@ -323,6 +335,7 @@ function WebHotkeyRecorder({
 }: HotkeyRecorderProps) {
   const { t } = useTranslation()
   const isMac = isMacPlatform()
+  const windows = isWindowsPlatform()
   const [recording, setRecording] = useState(false)
   const [pending, setPending] = useState<string | null>(null)
   const [modifierHint, setModifierHint] = useState<string | null>(null)
@@ -330,6 +343,7 @@ function WebHotkeyRecorder({
   const autoConfirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const autoStarted = useRef(false)
   const recordingRef = useRef(false)
+  const windowsChord = useRef(emptyWindowsChord())
 
   const clearTimer = useCallback(() => {
     if (!autoConfirmTimer.current) return
@@ -371,6 +385,7 @@ function WebHotkeyRecorder({
   const startRecording = useCallback(() => {
     if (disabled) return
     pauseHotkey().catch(() => {})
+    windowsChord.current = emptyWindowsChord()
     recordingRef.current = true
     setRecording(true)
     setPending(null)
@@ -395,6 +410,7 @@ function WebHotkeyRecorder({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent) => {
+      if (!recordingRef.current) return
       event.preventDefault()
       event.stopPropagation()
 
@@ -405,7 +421,28 @@ function WebHotkeyRecorder({
       if (event.shiftKey) parts.push('Shift')
       if (!isMac && event.metaKey) parts.push('Meta')
 
-      if (WEB_MODIFIER_KEYS.has(event.key)) {
+      const modifier = WEB_MODIFIER_KEYS.has(event.key)
+      const altGraph = event.key === 'AltGraph' || event.getModifierState('AltGraph')
+      const chord = windowsChord.current
+      if (windows) {
+        if (event.key === 'Escape') {
+          cancelRecording()
+          return
+        }
+        const keyId = event.code || event.key
+        if (event.repeat || chord.held.has(keyId)) return
+        chord.held.add(keyId)
+        if (altGraph) {
+          chord.candidate = null
+          chord.releasing = true
+          setPending(null)
+          setError(t('shortcutCapture.modifierOnly'))
+          return
+        }
+        if (chord.releasing || (chord.primary && !modifier)) return
+      }
+
+      if (modifier && (!windows || !chord.primary)) {
         setModifierHint(parts.length > 0 ? `${parts.join('+')}+...` : null)
         return
       }
@@ -430,16 +467,14 @@ function WebHotkeyRecorder({
         '。': '.',
         '?': '/',
       }
-      let keyName = keyMap[event.key] || event.key
+      let keyName = windows && chord.primary ? chord.primary : keyMap[event.key] || event.key
       if (keyName.length === 1) keyName = keyName.toUpperCase()
-      if (
-        event.getModifierState('AltGraph') ||
-        (parts.length === 0 && !STANDALONE_KEYS.has(keyName))
-      ) {
+      if (windows) chord.primary = keyName
+      if (altGraph || (parts.length === 0 && !STANDALONE_KEYS.has(keyName))) {
         clearTimer()
         setPending(null)
         setError(
-          event.getModifierState('AltGraph')
+          altGraph
             ? t('shortcutCapture.modifierOnly')
             : t('shortcutCapture.needsModifier', { modifier: 'Ctrl' }),
         )
@@ -450,16 +485,36 @@ function WebHotkeyRecorder({
       const combo = parts.join('+')
       setError(null)
       setPending(combo)
+      if (windows) {
+        chord.candidate = combo
+        return
+      }
       if (autoConfirmTimer.current) clearTimeout(autoConfirmTimer.current)
       autoConfirmTimer.current = setTimeout(() => confirmHotkey(combo), 1500)
     },
-    [clearTimer, confirmHotkey, isMac, t],
+    [cancelRecording, clearTimer, confirmHotkey, isMac, t, windows],
   )
 
   useEffect(() => {
     if (!recording) return
     const handleKeyUp = (event: KeyboardEvent) => {
+      if (!recordingRef.current) return
       setModifierHint(null)
+      if (windows) {
+        const chord = windowsChord.current
+        if (!chord.held.delete(event.code || event.key)) return
+        event.preventDefault()
+        event.stopPropagation()
+        // Keep the overlapping chord intact if any of its keys is released first.
+        chord.releasing ||= chord.candidate !== null
+        if (chord.held.size > 0) return
+        const { candidate } = chord
+        windowsChord.current = emptyWindowsChord()
+        if (candidate) {
+          confirmHotkey(candidate)
+          return
+        }
+      }
       if (
         WEB_MODIFIER_KEYS.has(event.key) &&
         !autoConfirmTimer.current &&
@@ -473,15 +528,17 @@ function WebHotkeyRecorder({
     }
     window.addEventListener('keydown', handleKeyDown, true)
     window.addEventListener('keyup', handleKeyUp, true)
+    if (windows) window.addEventListener('blur', cancelRecording)
     return () => {
       window.removeEventListener('keydown', handleKeyDown, true)
       window.removeEventListener('keyup', handleKeyUp, true)
+      window.removeEventListener('blur', cancelRecording)
     }
-  }, [handleKeyDown, recording, t])
+  }, [cancelRecording, confirmHotkey, handleKeyDown, recording, t, windows])
 
   const handleClick = () => {
     if (disabled) return
-    if (recording && pending) {
+    if (recording && pending && !windows) {
       confirmHotkey(pending)
     } else if (recording) {
       cancelRecording()
@@ -525,8 +582,10 @@ function WebHotkeyRecorder({
           </button>
         )}
       </div>
-      {recording && pending && (
-        <p className="mt-1 text-[11px] text-text-tertiary">{t('settings.clickToConfirm')}</p>
+      {recording && (windows || pending) && (
+        <p className="mt-1 text-[11px] text-text-tertiary">
+          {t(windows ? 'shortcutCapture.hint' : 'settings.clickToConfirm')}
+        </p>
       )}
       {error && (
         <p role="alert" className="mt-1 text-[11px] text-error">
