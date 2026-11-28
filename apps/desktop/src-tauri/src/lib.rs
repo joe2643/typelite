@@ -1417,6 +1417,8 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             if let Some(main_window) = app.get_webview_window("main") {
                 main_window.set_decorations(false)?;
+                // The undecorated shadow reserves non-client insets inside Tao's minimum size.
+                main_window.set_shadow(false)?;
             }
 
             // Initialize data directory and database
