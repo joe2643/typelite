@@ -56,9 +56,7 @@ describe('BuiltinBackendCard', () => {
   it('displays llama engine and RTX 4090 active device for AI and updates config on change', async () => {
     render(<BuiltinBackendCard kind="ai" />)
 
-    expect(await screen.findByTestId('builtin-ai-engine')).toHaveTextContent(
-      'llama.cpp (Vulkan)',
-    )
+    expect(await screen.findByTestId('builtin-ai-engine')).toHaveTextContent('llama.cpp (Vulkan)')
     expect(screen.getByTestId('builtin-ai-device')).toHaveTextContent(
       'Vulkan1 · NVIDIA GeForce RTX 4090 (24 GB)',
     )
