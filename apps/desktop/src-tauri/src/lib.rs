@@ -1413,6 +1413,12 @@ pub fn run() {
 
             let app_handle = app.handle().clone();
 
+            // Tao keeps native resizing and the maximized work area for undecorated windows.
+            #[cfg(target_os = "windows")]
+            if let Some(main_window) = app.get_webview_window("main") {
+                main_window.set_decorations(false)?;
+            }
+
             // Initialize data directory and database
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;

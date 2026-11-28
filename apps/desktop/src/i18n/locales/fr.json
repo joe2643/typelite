@@ -780,6 +780,11 @@
     "unexpectedError": "Une erreur inattendue est survenue.",
     "reload": "Recharger"
   },
+  "windowControls": {
+    "minimize": "Réduire",
+    "maximize": "Agrandir",
+    "restore": "Restaurer"
+  },
   "common": {
     "save": "Enregistrer",
     "close": "Fermer",

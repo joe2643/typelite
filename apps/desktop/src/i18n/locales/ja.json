@@ -780,6 +780,11 @@
     "unexpectedError": "予期しないエラーが発生しました。",
     "reload": "再読み込み"
   },
+  "windowControls": {
+    "minimize": "最小化",
+    "maximize": "最大化",
+    "restore": "元のサイズに戻す"
+  },
   "common": {
     "save": "保存",
     "close": "閉じる",

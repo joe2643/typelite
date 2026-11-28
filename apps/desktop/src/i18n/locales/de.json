@@ -780,6 +780,11 @@
     "unexpectedError": "Ein unerwarteter Fehler ist aufgetreten.",
     "reload": "Neu laden"
   },
+  "windowControls": {
+    "minimize": "Minimieren",
+    "maximize": "Maximieren",
+    "restore": "Wiederherstellen"
+  },
   "common": {
     "save": "Sichern",
     "close": "Schließen",

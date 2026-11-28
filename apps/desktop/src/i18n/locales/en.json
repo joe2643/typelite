@@ -780,6 +780,11 @@
     "unexpectedError": "An unexpected error occurred.",
     "reload": "Reload"
   },
+  "windowControls": {
+    "minimize": "Minimize",
+    "maximize": "Maximize",
+    "restore": "Restore down"
+  },
   "common": {
     "save": "Save",
     "close": "Close",

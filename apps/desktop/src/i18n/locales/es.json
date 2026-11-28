@@ -780,6 +780,11 @@
     "unexpectedError": "Se produjo un error inesperado.",
     "reload": "Recargar"
   },
+  "windowControls": {
+    "minimize": "Minimizar",
+    "maximize": "Maximizar",
+    "restore": "Restaurar tamaño"
+  },
   "common": {
     "save": "Guardar",
     "close": "Cerrar",
