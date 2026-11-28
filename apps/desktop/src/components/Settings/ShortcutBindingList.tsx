@@ -192,7 +192,7 @@ function NativeHotkeyRecorder({
       endSession()
       const { t: translate, validateHotkey: validate, onSaved: save } = latest.current
       if (capturedKeysNeedModifier(keys)) {
-        setError(translate('shortcutCapture.needsModifier'))
+        setError(translate('shortcutCapture.needsModifier', { modifier: 'Right Command' }))
         return
       }
       const hotkey = hotkeyFromCapturedKeys(keys)
@@ -379,11 +379,12 @@ function WebHotkeyRecorder({
 
   useEffect(() => {
     return () => {
+      clearTimer()
       if (!recordingRef.current) return
       recordingRef.current = false
       resumeHotkey().catch(() => {})
     }
-  }, [])
+  }, [clearTimer])
 
   useEffect(() => {
     if (!autoStart || autoStarted.current) return
@@ -430,15 +431,21 @@ function WebHotkeyRecorder({
       }
       let keyName = keyMap[event.key] || event.key
       if (keyName.length === 1) keyName = keyName.toUpperCase()
-      if (parts.length === 0 && !STANDALONE_KEYS.has(keyName)) return
+      if (parts.length === 0 && !STANDALONE_KEYS.has(keyName)) {
+        clearTimer()
+        setPending(null)
+        setError(t('shortcutCapture.needsModifier', { modifier: 'Ctrl' }))
+        return
+      }
 
       parts.push(keyName)
       const combo = parts.join('+')
+      setError(null)
       setPending(combo)
       if (autoConfirmTimer.current) clearTimeout(autoConfirmTimer.current)
       autoConfirmTimer.current = setTimeout(() => confirmHotkey(combo), 1500)
     },
-    [confirmHotkey, isMac],
+    [clearTimer, confirmHotkey, isMac, t],
   )
 
   useEffect(() => {
@@ -449,9 +456,8 @@ function WebHotkeyRecorder({
     return () => {
       window.removeEventListener('keydown', handleKeyDown, true)
       window.removeEventListener('keyup', clearModifierHint, true)
-      clearTimer()
     }
-  }, [clearTimer, handleKeyDown, recording])
+  }, [handleKeyDown, recording])
 
   const handleClick = () => {
     if (disabled) return
@@ -502,7 +508,11 @@ function WebHotkeyRecorder({
       {recording && pending && (
         <p className="mt-1 text-[11px] text-text-tertiary">{t('settings.clickToConfirm')}</p>
       )}
-      {error && <p className="mt-1 text-[11px] text-error">{error}</p>}
+      {error && (
+        <p role="alert" className="mt-1 text-[11px] text-error">
+          {error}
+        </p>
+      )}
     </div>
   )
 }

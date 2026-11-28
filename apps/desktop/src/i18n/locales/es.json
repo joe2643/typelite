@@ -206,6 +206,7 @@
       "notSet": "Sin configurar: haz clic para grabar",
       "hint": {
         "dictation": "Pulsa para empezar, pulsa de nuevo para detener.",
+        "dictationHold": "Mantén pulsada la tecla para grabar y suéltala para detener la grabación.",
         "translate": "Pulsa para empezar. Mientras grabas, {{stop}} detiene.",
         "ask": "Pulsa para empezar, pulsa de nuevo para enviar."
       },
@@ -983,7 +984,7 @@
   "shortcutCapture": {
     "pressKeys": "Pulsa las teclas…",
     "hint": "Mantén las teclas a la vez y suelta para guardar. Esc cancela.",
-    "needsModifier": "Una letra, un dígito o una tecla de escritura también necesita un modificador, por ejemplo Comando derecha.",
+    "needsModifier": "Una letra, un dígito o una tecla de escritura también necesita un modificador, por ejemplo {{modifier}}.",
     "conflict": "Este atajo ya lo usa otra acción.",
     "invalid": "Esta combinación de teclas no se puede usar como atajo.",
     "failed": "No se pudo empezar a grabar el atajo: {{error}}"

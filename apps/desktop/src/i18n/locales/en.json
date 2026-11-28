@@ -206,6 +206,7 @@
       "notSet": "Not set — click to record",
       "hint": {
         "dictation": "Press to start, press again to stop.",
+        "dictationHold": "Hold to record, then release to stop.",
         "translate": "Press to start. While recording, {{stop}} stops.",
         "ask": "Press to start, press again to send."
       },
@@ -983,7 +984,7 @@
   "shortcutCapture": {
     "pressKeys": "Press keys…",
     "hint": "Hold the keys together, then release to save. Esc cancels.",
-    "needsModifier": "A letter, digit or typing key needs a modifier too, for example Right Command.",
+    "needsModifier": "A letter, digit or typing key needs a modifier too, for example {{modifier}}.",
     "conflict": "This shortcut is already used by another action.",
     "invalid": "This key combination cannot be used as a shortcut.",
     "failed": "Could not start recording the shortcut: {{error}}"

@@ -206,6 +206,7 @@
       "notSet": "未設定 — 點選錄製",
       "hint": {
         "dictation": "按一下開始，再按一下停止。",
+        "dictationHold": "按住錄音，放開停止。",
         "translate": "按一下開始。錄音時按 {{stop}} 停止。",
         "ask": "按一下開始，再按一下發送。"
       },
@@ -983,7 +984,7 @@
   "shortcutCapture": {
     "pressKeys": "按下按鍵…",
     "hint": "同時按住按鍵，鬆開即儲存。按 Esc 取消。",
-    "needsModifier": "字母、數字或輸入鍵需要搭配修飾鍵，例如右 Command。",
+    "needsModifier": "字母、數字或輸入鍵需要搭配修飾鍵，例如 {{modifier}}。",
     "conflict": "此快捷鍵已被其他操作使用。",
     "invalid": "此組合鍵不能用作快捷鍵。",
     "failed": "無法開始錄製快捷鍵：{{error}}"

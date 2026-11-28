@@ -206,6 +206,7 @@
       "notSet": "Non défini — cliquez pour enregistrer",
       "hint": {
         "dictation": "Appuyez pour commencer, appuyez à nouveau pour arrêter.",
+        "dictationHold": "Maintenez la touche enfoncée pour enregistrer, puis relâchez-la pour arrêter.",
         "translate": "Appuyez pour commencer. Pendant l’enregistrement, {{stop}} arrête.",
         "ask": "Appuyez pour commencer, appuyez à nouveau pour envoyer."
       },
@@ -983,7 +984,7 @@
   "shortcutCapture": {
     "pressKeys": "Appuyez sur des touches…",
     "hint": "Maintenez les touches ensemble, puis relâchez pour enregistrer. Échap annule.",
-    "needsModifier": "Une lettre, un chiffre ou une touche de saisie nécessite aussi une touche de modification, par exemple Commande droite.",
+    "needsModifier": "Une lettre, un chiffre ou une touche de saisie nécessite aussi une touche de modification, par exemple {{modifier}}.",
     "conflict": "Ce raccourci est déjà utilisé par une autre action.",
     "invalid": "Cette combinaison de touches ne peut pas servir de raccourci.",
     "failed": "Impossible de commencer l’enregistrement du raccourci : {{error}}"

@@ -21,8 +21,7 @@ import { useLiveShortcuts } from './useLiveShortcuts'
 
 /**
  * Plan `tutorial-one-page`: the setup page of one shortcut. Only its keys, as large key caps
- * (click to record new ones), and for Translate the languages with a pill preview. Recording is
- * always press to start, press again to stop here; hold-to-talk stays in Settings.
+ * (click to record new ones), and for Translate the languages with a pill preview.
  */
 export function ShortcutSetupPage({ role }: { role: ShortcutRole }) {
   const { t } = useTranslation()
@@ -34,6 +33,7 @@ export function ShortcutSetupPage({ role }: { role: ShortcutRole }) {
   const bindings = roleBindings(hotkeys, role)
   const current = bindings[0] ?? null
   const keys = bindingKeys(current)
+  const hint = role === 'dictation' && hotkeys.dictationMode === 'hold' ? 'dictationHold' : role
 
   const otherBindings = SHORTCUT_ROLES.filter((other) => other !== role)
     .flatMap((other) => roleBindings(hotkeys, other))
@@ -86,7 +86,7 @@ export function ShortcutSetupPage({ role }: { role: ShortcutRole }) {
         />
         <p className="m-0 text-center text-[12px] leading-relaxed text-text-tertiary">
           <KeyText
-            text={t(`onboarding.setup.hint.${role}`, KEY_TOKENS)}
+            text={t(`onboarding.setup.hint.${hint}`, KEY_TOKENS)}
             keys={{ stop: keys.slice(0, 1) }}
           />{' '}
           {t('onboarding.setup.change')}

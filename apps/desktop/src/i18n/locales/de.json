@@ -206,6 +206,7 @@
       "notSet": "Nicht festgelegt – zum Aufnehmen klicken",
       "hint": {
         "dictation": "Drücken zum Starten, erneut drücken zum Beenden.",
+        "dictationHold": "Zum Aufnehmen gedrückt halten, zum Beenden loslassen.",
         "translate": "Drücken zum Starten. Während der Aufnahme beendet {{stop}}.",
         "ask": "Drücken zum Starten, erneut drücken zum Senden."
       },
@@ -983,7 +984,7 @@
   "shortcutCapture": {
     "pressKeys": "Tasten drücken…",
     "hint": "Halte die Tasten zusammen und lass los, um zu speichern. Esc bricht ab.",
-    "needsModifier": "Ein Buchstabe, eine Ziffer oder eine Schreibtaste braucht zusätzlich eine Sondertaste, zum Beispiel die rechte Command-Taste.",
+    "needsModifier": "Ein Buchstabe, eine Ziffer oder eine Schreibtaste braucht zusätzlich eine Sondertaste, zum Beispiel {{modifier}}.",
     "conflict": "Dieser Kurzbefehl wird bereits für eine andere Aktion verwendet.",
     "invalid": "Diese Tastenkombination kann nicht als Kurzbefehl verwendet werden.",
     "failed": "Die Aufnahme des Kurzbefehls konnte nicht gestartet werden: {{error}}"

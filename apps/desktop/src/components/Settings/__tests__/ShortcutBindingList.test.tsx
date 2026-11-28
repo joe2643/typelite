@@ -426,6 +426,30 @@ describe('ShortcutBindingList (web fallback off macOS)', () => {
     expect(tauri.resumeHotkey).toHaveBeenCalled()
   })
 
+  it('explains why a bare letter is ignored and accepts it with a modifier', () => {
+    const onChange = vi.fn()
+    render(
+      <ShortcutBindingList
+        role="dictation"
+        label="Dictate"
+        bindings={[f8]}
+        otherBindings={[]}
+        required
+        onChange={onChange}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'F8' }))
+    fireEvent.keyDown(window, { key: 'n' })
+    expect(screen.getByRole('alert')).toHaveTextContent('Needs a modifier')
+    expect(onChange).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(window, { key: 'n', ctrlKey: true })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Control + N' }))
+    expect(onChange).toHaveBeenCalledExactlyOnceWith([{ primary: 'N', modifiers: ['Ctrl'] }])
+  })
+
   it('resumes global hotkeys when capture is abandoned by unmounting', () => {
     const { unmount } = render(
       <ShortcutBindingList
