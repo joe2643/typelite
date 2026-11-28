@@ -228,7 +228,7 @@ describe('Translate languages and pill preview (plan tutorial-one-page)', () => 
     })
     expect(useAppStore.getState().config.translation).toMatchObject({
       targets: ['ja', 'en', 'fr'],
-      active_target: 'ja',
+      active_target: 'fr',
     })
     expect(
       Array.from(slots().querySelectorAll('.lang-slot-number')).map((node) => node.textContent),
@@ -236,6 +236,31 @@ describe('Translate languages and pill preview (plan tutorial-one-page)', () => 
     // No add slot at three.
     expect(screen.queryByRole('combobox', { name: 'Add a language' })).toBeNull()
     expect(document.querySelectorAll('.pill-preview .pill-lang-dots i')).toHaveLength(3)
+  })
+
+  it('preserves configured targets, activates added Japanese and lets you select Cantonese again', async () => {
+    setTargets(['en', 'zh-Hant-HK'], 'en')
+    await renderPage('translate')
+    expect(within(slots()).getByRole('button', { name: 'English' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    fireEvent.change(screen.getByRole('combobox', { name: 'Add a language' }), {
+      target: { value: 'ja' },
+    })
+    await waitFor(() =>
+      expect(lastSaved().translation).toMatchObject({
+        targets: ['en', 'zh-Hant-HK', 'ja'],
+        active_target: 'ja',
+      }),
+    )
+    const cantonese = within(slots()).getByRole('button', {
+      pressed: false,
+      name: 'Chinese (Traditional, Hong Kong)',
+    })
+    fireEvent.click(cantonese)
+    expect(cantonese).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(lastSaved().translation.active_target).toBe('zh-Hant-HK'))
   })
 
   it('removes a language; removing the active one makes the first remaining one active', async () => {
@@ -287,12 +312,14 @@ describe('Translate languages and pill preview (plan tutorial-one-page)', () => 
     expect(switchCap.querySelector('.kbd-side')).toBeNull()
 
     // Clicking the name switches the preview's language, like the real pill.
-    const name = screen.getByRole('button', { name: 'English' })
+    const preview = document.querySelector('.pill-preview') as HTMLElement
+    const name = within(preview).getByRole('button', { name: 'English' })
     expect(document.querySelector('.pill-preview .pill-lang-dots i.pill-lang-dot-on')).toBe(
       document.querySelectorAll('.pill-preview .pill-lang-dots i')[0],
     )
     fireEvent.click(name)
-    expect(screen.getByRole('button', { name: '日本語' })).toBeInTheDocument()
+    expect(within(preview).getByRole('button', { name: '日本語' })).toBeInTheDocument()
+    await waitFor(() => expect(lastSaved().translation.active_target).toBe('ja'))
     expect(document.querySelector('.pill-preview .pill-lang-dots i.pill-lang-dot-on')).toBe(
       document.querySelectorAll('.pill-preview .pill-lang-dots i')[1],
     )
@@ -311,7 +338,7 @@ describe('translation list helpers', () => {
     expect(translationWithTarget(empty, 'de')).toEqual({ targets: ['de'], active_target: 'de' })
     const one = { targets: ['de'], active_target: 'de' }
     expect(translationWithTarget(one, 'de')).toBe(one)
-    expect(translationWithTarget(one, 'ja')).toEqual({ targets: ['de', 'ja'], active_target: 'de' })
+    expect(translationWithTarget(one, 'ja')).toEqual({ targets: ['de', 'ja'], active_target: 'ja' })
     const full = { targets: ['de', 'ja', 'en'], active_target: 'ja' }
     expect(translationWithTarget(full, 'fr')).toBe(full)
   })

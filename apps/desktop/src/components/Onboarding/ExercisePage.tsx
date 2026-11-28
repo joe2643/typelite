@@ -7,6 +7,7 @@ import { targetLanguageLabel } from '../../lib/constants'
 import {
   checkExercise,
   insertedCharCount,
+  matchesTranslationInsertion,
   selectionTranslatePrefill,
   speakTranslateLine,
   wordDiff,
@@ -81,25 +82,30 @@ function ExerciseCard({
   const switchKeys = hotkeys.switchLanguage ? bindingKeys(hotkeys.switchLanguage) : null
   const canSwitch = role === 'translate' && translation.targets.length >= 2 && !!switchKeys
   const holdMode = role !== 'ask' && hotkeys.dictationMode === 'hold'
-  const firstTarget = translation.targets[0] ?? ''
   const target = translation.active_target
   const language = targetLanguageLabel(target, t)
 
   // Fixed when the page opens; Try again opens it afresh.
   const [prefill] = useState(() =>
     id === 'selectionTranslate'
-      ? selectionTranslatePrefill(firstTarget)
+      ? selectionTranslatePrefill(target)
       : id === 'edit'
         ? t(`${base}.prefill`)
         : '',
   )
   const script =
-    id === 'speakTranslate' ? speakTranslateLine(firstTarget) : t(`${base}.script`, { language })
+    id === 'speakTranslate' ? speakTranslateLine(target) : t(`${base}.script`, { language })
 
   const [boxText, setBoxText] = useState(prefill)
   const boxRef = useRef<HTMLTextAreaElement>(null)
   const boxTextRef = useRef(prefill)
-  const run = useExerciseRun(ROLE_MODE[role], () => boxTextRef.current)
+  const run = useExerciseRun(ROLE_MODE[role], () => ({
+    before: boxTextRef.current,
+    selection: [
+      boxRef.current?.selectionStart ?? boxTextRef.current.length,
+      boxRef.current?.selectionEnd ?? boxTextRef.current.length,
+    ],
+  }))
   const [verdict, setVerdict] = useState<Verdict>(null)
   const latestPassed = useRef(onPassed)
   useEffect(() => {
@@ -128,6 +134,8 @@ function ExerciseCard({
     prefill,
     answer: run.answer,
     target,
+    selection: run.selection,
+    translation: run.translation,
   }
   const inputRef = useRef(input)
   useEffect(() => {
@@ -139,7 +147,14 @@ function ExerciseCard({
   // change of the box restarts the wait, and can turn a "Not quite" into a success.
   useEffect(() => {
     if (run.stage !== 'landed' || verdict === 'success') return
-    const arrived = kind === 'panel' ? 0 : insertedCharCount(run.before, boxText)
+    const arrived =
+      role === 'translate'
+        ? matchesTranslationInsertion(inputRef.current)
+          ? (run.expectedChars ?? 0)
+          : 0
+        : kind === 'panel'
+          ? 0
+          : insertedCharCount(run.before, boxText)
     const timer = setTimeout(
       () => {
         const passed = checkExercise(id, inputRef.current)
@@ -149,7 +164,19 @@ function ExerciseCard({
       decideDelay(run.expectedChars, arrived),
     )
     return () => clearTimeout(timer)
-  }, [run.stage, run.expectedChars, run.before, run.answer, boxText, verdict, id, kind])
+  }, [
+    run.stage,
+    run.expectedChars,
+    run.before,
+    run.answer,
+    run.translation,
+    boxText,
+    verdict,
+    id,
+    kind,
+    role,
+    target,
+  ])
 
   const view = exerciseView({
     stage: run.stage,
@@ -158,6 +185,8 @@ function ExerciseCard({
     noSpeech: run.noSpeech,
   })
   const success = view === 'success'
+  const translationResult = run.translation
+  const showTranslationResult = translationResult && view === 'miss'
   const wrote = wroteText(id, input)
 
   return (
@@ -176,14 +205,36 @@ function ExerciseCard({
         </p>
       )}
 
-      {success ? (
+      {success || showTranslationResult ? (
         <div className="tutorial-top tutorial-result" data-testid="result-card">
           <p className="tutorial-result-title">
-            <CheckCircle2 size={16} aria-hidden />
-            {t(`${base}.success`, { language })}
+            {success ? <CheckCircle2 size={16} aria-hidden /> : <Info size={16} aria-hidden />}
+            {showTranslationResult
+              ? t('onboarding.exercises.translationUnconfirmed')
+              : t(`${base}.success`, {
+                  language: translationResult
+                    ? targetLanguageLabel(translationResult.target, t)
+                    : language,
+                })}
           </p>
           <p className="tutorial-top-text">
-            <ResultChange id={id} said={run.said} script={script} prefill={prefill} wrote={wrote} />
+            {translationResult ? (
+              <>
+                <del>{translationResult.source}</del>
+                <span className="tutorial-arrow" aria-hidden="true">
+                  →
+                </span>
+                <span>{translationResult.text}</span>
+              </>
+            ) : (
+              <ResultChange
+                id={id}
+                said={run.said}
+                script={script}
+                prefill={prefill}
+                wrote={wrote}
+              />
+            )}
           </p>
         </div>
       ) : (
@@ -222,6 +273,7 @@ function ExerciseCard({
           switchKeys={canSwitch ? switchKeys : null}
           holdMode={holdMode}
           error={run.error}
+          showTranslationResult={Boolean(showTranslationResult)}
           onRetry={onRetry}
         />
       </div>
@@ -307,7 +359,7 @@ function ResultChange({
       </>
     )
   }
-  const before = id === 'selectionTranslate' || id === 'edit' ? prefill : said || script
+  const before = id === 'edit' ? prefill : said || script
   return (
     <>
       <del>{before}</del>
@@ -328,6 +380,7 @@ function ResultLine({
   switchKeys,
   holdMode,
   error,
+  showTranslationResult,
   onRetry,
 }: {
   view: ExerciseView
@@ -339,6 +392,7 @@ function ResultLine({
   switchKeys: string[] | null
   holdMode: boolean
   error: string | null
+  showTranslationResult: boolean
   onRetry: () => void
 }) {
   const { t } = useTranslation()
@@ -383,12 +437,20 @@ function ResultLine({
     case 'error':
       return (
         <>
-          <Info size={14} aria-hidden className="mr-[5px] inline-block align-[-2px]" />
-          {view === 'miss'
-            ? t('onboarding.exercises.miss')
-            : view === 'noSpeech'
-              ? t('onboarding.exercises.noSpeech')
-              : t('onboarding.exercises.failed', { error: error ?? '' })}
+          {!showTranslationResult && (
+            <>
+              <Info size={14} aria-hidden className="mr-[5px] inline-block align-[-2px]" />
+              {view === 'miss'
+                ? t(
+                    role === 'translate'
+                      ? 'onboarding.exercises.translationUnconfirmed'
+                      : 'onboarding.exercises.miss',
+                  )
+                : view === 'noSpeech'
+                  ? t('onboarding.exercises.noSpeech')
+                  : t('onboarding.exercises.failed', { error: error ?? '' })}
+            </>
+          )}
           <button type="button" className="tutorial-line-button" onClick={onRetry}>
             {t('onboarding.exercises.tryAgain')}
           </button>

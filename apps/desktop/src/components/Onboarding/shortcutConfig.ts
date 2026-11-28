@@ -93,7 +93,7 @@ export function setupComplete(config: AppConfig, role: ShortcutRole): boolean {
 
 /**
  * Plan `tutorial-one-page`: the translation config after adding `code` in the next free slot. The
- * first language becomes the active one.
+ * added language becomes active for the upcoming exercise.
  */
 export function translationWithTarget(
   translation: TranslationConfig,
@@ -103,8 +103,7 @@ export function translationWithTarget(
   if (!code || targets.includes(code) || targets.length >= MAX_TRANSLATION_TARGETS) {
     return translation
   }
-  const active = targets.includes(translation.active_target) ? translation.active_target : code
-  return { ...translation, targets: [...targets, code], active_target: active }
+  return { ...translation, targets: [...targets, code], active_target: code }
 }
 
 /**

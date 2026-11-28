@@ -41,16 +41,16 @@ export const EXERCISES: Record<ShortcutRole, Exercise[]> = {
 
 /**
  * Plan `tutorial-one-page`: the line of the speak-and-translate exercise, always in another
- * language than the first translation language, so the translation looks different.
+ * language than the active translation language, so the translation looks different.
  */
 export const SPEAK_TRANSLATE_LINE = {
   yue: '早晨，我哋聽日下晝可唔可以見面？',
   en: 'Good morning, can we meet tomorrow afternoon?',
 } as const
 
-/** Cantonese for an English first language, English for every other one. */
-export function speakTranslateLine(firstTarget: string): string {
-  return isEnglish(firstTarget) ? SPEAK_TRANSLATE_LINE.yue : SPEAK_TRANSLATE_LINE.en
+/** Cantonese for an English target, English for every other one. */
+export function speakTranslateLine(target: string): string {
+  return isEnglish(target) ? SPEAK_TRANSLATE_LINE.yue : SPEAK_TRANSLATE_LINE.en
 }
 
 /** Pre-filled text of the translate-a-selection exercise, always in another language than the target. */
@@ -68,6 +68,15 @@ function isEnglish(code: string): boolean {
   return code === 'en' || code.startsWith('en-')
 }
 
+/** The real translation that the backend reports as inserted for one tutorial recording. */
+export interface TranslationExerciseResult {
+  sessionId: number
+  kind: 'translate_insert' | 'translate_selection'
+  source: string
+  text: string
+  target: string
+}
+
 /** What one run produced, as the checks see it. */
 export interface CheckInput {
   /** Raw transcript of this run; empty when nothing was spoken. */
@@ -82,6 +91,9 @@ export interface CheckInput {
   answer: string | null
   /** The translation target language code. */
   target: string
+  /** The range that the translation should replace. */
+  selection?: readonly [number, number]
+  translation?: TranslationExerciseResult | null
 }
 
 /**
@@ -169,6 +181,44 @@ export function looksLikeLanguage(text: string, code: string): boolean {
   return matching / letters >= 0.5
 }
 
+export function matchesTranslationInsertion({
+  before,
+  boxText,
+  selection,
+  translation,
+}: CheckInput): boolean {
+  if (!selection || !translation?.text.trim()) return false
+  const [start, end] = selection
+  const inserted = translation.text.replace(/\r\n?/g, '\n')
+  return boxText === before.slice(0, start) + inserted + before.slice(end)
+}
+
+function checkTranslation(id: ExerciseId, input: CheckInput): boolean {
+  const result = input.translation
+  if (!result || !input.selection || !matchesTranslationInsertion(input)) return false
+
+  const expectedKind = id === 'speakTranslate' ? 'translate_insert' : 'translate_selection'
+  if (result.kind !== expectedKind || result.target.toLowerCase() !== input.target.toLowerCase()) {
+    return false
+  }
+  const [start, end] = input.selection
+  if (
+    expectedKind === 'translate_selection' &&
+    result.source.trim() !== input.before.slice(start, end).trim()
+  ) {
+    return false
+  }
+
+  const written = normalizeForCompare(result.text)
+  // A plain model label can look like English to the script check.
+  if (/^qwen3?asr(?:17b|06b)(?:hk|hongkong)cantonese$/.test(written)) return false
+  return (
+    normalizeForCompare(result.source).length > 0 &&
+    differs(result.source, result.text) &&
+    looksLikeLanguage(result.text, result.target.toLowerCase())
+  )
+}
+
 /** "Let's do it at 2": a two (digit, word or Chinese) and no "at 1" / 一点 left over. */
 function keptCorrection(text: string): boolean {
   const hasTwo = /2|\btwo\b|两|兩|二/i.test(text)
@@ -201,8 +251,9 @@ function editOutput(input: CheckInput): string {
 /** The text a run wrote (the result card's "after"). */
 export function wroteText(id: ExerciseId, input: CheckInput): string {
   switch (id) {
+    case 'speakTranslate':
     case 'selectionTranslate':
-      return input.boxText.trim()
+      return input.translation?.text.trim() ?? ''
     case 'question':
       return askOutput(input)
     case 'edit':
@@ -221,18 +272,8 @@ export function checkExercise(id: ExerciseId, input: CheckInput): boolean {
     case 'fillers':
       return wrote.length > 0 && mentionsFriday(wrote)
     case 'speakTranslate':
-      // It must differ from what was said, unless what was said is already in the target
-      // language (then a translation cannot look different, and the text landing is enough).
-      return (
-        wrote.length > 0 &&
-        (!input.said.trim() ||
-          differs(wrote, input.said) ||
-          looksLikeLanguage(input.said, input.target))
-      )
     case 'selectionTranslate':
-      return (
-        wrote.length > 0 && differs(wrote, input.prefill) && looksLikeLanguage(wrote, input.target)
-      )
+      return checkTranslation(id, input)
     case 'question':
       return wrote.length > 0
     case 'edit':

@@ -2000,11 +2000,21 @@ body,
     color: var(--color-text-tertiary);
   }
   .lang-slot-name {
+    cursor: pointer;
+    text-align: start;
     min-width: 0;
     flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .lang-slot-name[aria-pressed='true'] {
+    color: var(--color-accent);
+    font-weight: 600;
+  }
+  .lang-slot-name:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
   }
   .lang-slot-remove {
     display: grid;

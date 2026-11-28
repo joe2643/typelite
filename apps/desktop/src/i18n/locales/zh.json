@@ -253,6 +253,7 @@
       "writing": "{{appName}} 正在写…",
       "thinking": "正在思考…",
       "miss": "结果还不太对。",
+      "translationUnconfirmed": "未能确认翻译结果。",
       "noSpeech": "没有听清。",
       "failed": "没有成功（{{error}}）。",
       "tryAgain": "再试一次",
@@ -270,14 +271,14 @@
       },
       "speakTranslate": {
         "title": "说话并翻译",
-        "success": "已翻译成{{language}}。"
+        "success": "{{language}}的结果。请确认译文。"
       },
       "selectionTranslate": {
         "title": "翻译选中的文字",
         "script": "下面选中的文字会被替换成{{language}}译文。",
         "instruction": "保持文字选中，按 {{key}}，不要说话，再按一次 {{key}}。",
         "instructionHold": "保持文字选中，按住 {{key}} 一会儿，不要说话，然后松开。",
-        "success": "选中的文字已翻译成{{language}}。"
+        "success": "{{language}}的结果。请确认译文。"
       },
       "question": {
         "title": "提一个问题",

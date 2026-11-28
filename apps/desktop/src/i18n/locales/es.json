@@ -253,6 +253,7 @@
       "writing": "{{appName}} está escribiendo…",
       "thinking": "Pensando…",
       "miss": "No es exactamente lo que esperábamos.",
+      "translationUnconfirmed": "No se pudo confirmar la traducción.",
       "noSpeech": "No se entendió.",
       "failed": "No funcionó ({{error}}).",
       "tryAgain": "Intentar de nuevo",
@@ -270,14 +271,14 @@
       },
       "speakTranslate": {
         "title": "Habla y traduce",
-        "success": "Traducido al {{language}}."
+        "success": "Resultado para {{language}}. Comprueba el texto."
       },
       "selectionTranslate": {
         "title": "Traducir una selección",
         "script": "El texto resaltado de abajo se reemplaza por su traducción al {{language}}.",
         "instruction": "Mantén el texto resaltado, pulsa {{key}} y luego pulsa {{key}} otra vez sin hablar.",
         "instructionHold": "Mantén el texto resaltado y luego mantén {{key}} un momento sin hablar.",
-        "success": "Selección traducida al {{language}}."
+        "success": "Resultado para {{language}}. Comprueba el texto."
       },
       "question": {
         "title": "Haz una pregunta",

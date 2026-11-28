@@ -169,6 +169,7 @@ impl PipelineState {
 #[derive(Clone)]
 struct SttTaskControl {
     id: u64,
+    tutorial_translation: bool,
     done: Arc<Notify>,
     abort: Arc<Notify>,
 }
@@ -1141,6 +1142,7 @@ pub struct PipelineHandle {
 
 struct PolishTextInput<'a> {
     raw_text: &'a str,
+    tutorial_translation_id: Option<u64>,
     voice_mode: crate::voice_intent::VoiceMode,
     config: &'a storage::AppConfig,
     app_ctx: &'a RecordingContext,
@@ -1231,6 +1233,7 @@ struct PipelineVoiceExecutionBackend<'a> {
     target_guard: &'a TargetAppGuard,
     config: &'a storage::AppConfig,
     already_copied: bool,
+    inserted: bool,
     popup_fallback_enabled: bool,
     /// Plan `translate-selection-panel`: the Ask caller shows this result in its panel (an Ask
     /// translation of a highlight), so "showing" it here is a no-op that succeeds.
@@ -1270,6 +1273,8 @@ impl crate::voice_intent::executor::VoiceExecutionBackend for PipelineVoiceExecu
             )
             .await
             .map_err(|error| error.to_string())?;
+        self.inserted = result.status == output::InsertStatus::Inserted
+            && result.chars_inserted == text.chars().count();
         // Held for the Copy pill (plan `copy-when-no-field`): the result is handled, nothing else
         // to try.
         if result.status == output::InsertStatus::Inserted
@@ -1975,6 +1980,19 @@ impl PipelineHandle {
             )
         });
         self.set_state(PipelineState::Recording);
+        let tutorial_translation = options.force_translate
+            && self
+                .app_handle
+                .try_state::<crate::shortcut_gate::ShortcutGateState>()
+                .is_some_and(|state| {
+                    matches!(state.get(), crate::shortcut_gate::ShortcutGate::Only(roles)
+                        if roles.contains(&crate::hotkey::HotkeyRole::TranslateSelection))
+                });
+        if tutorial_translation {
+            let _ = self
+                .app_handle
+                .emit_to("main", "onboarding:translation_started", session_id);
+        }
         let _ = self.app_handle.emit("pipeline:voice_mode", voice_mode);
         let _ = self
             .app_handle
@@ -2015,6 +2033,7 @@ impl PipelineHandle {
         let speech_was_qwen3_asr = self.speech_was_qwen3_asr.clone();
         let stt_control = SttTaskControl {
             id: session_id,
+            tutorial_translation,
             done: Arc::new(Notify::new()),
             abort: Arc::new(Notify::new()),
         };
@@ -2462,6 +2481,10 @@ impl PipelineHandle {
         let polish_outcome = self
             .polish_text(PolishTextInput {
                 raw_text: &raw_text,
+                tutorial_translation_id: stt_control
+                    .as_ref()
+                    .filter(|control| control.tutorial_translation)
+                    .map(|control| control.id),
                 voice_mode,
                 config: &config,
                 app_ctx: &app_ctx,
@@ -2646,6 +2669,7 @@ impl PipelineHandle {
     async fn polish_text(&self, input: PolishTextInput<'_>) -> PolishTextOutcome {
         let PolishTextInput {
             raw_text,
+            tutorial_translation_id,
             voice_mode,
             config,
             app_ctx,
@@ -3134,6 +3158,7 @@ impl PipelineHandle {
                     target_guard: &app_ctx.target_guard,
                     config,
                     already_copied: false,
+                    inserted: false,
                     popup_fallback_enabled,
                     answer_shown_by_caller: !popup_fallback_enabled
                         && voice_intent.placement
@@ -3153,6 +3178,46 @@ impl PipelineHandle {
                 )
                 .await;
                 let _ = self.app_handle.emit("pipeline:voice_execution", &execution);
+
+                // Only the tutorial needs the actual source and inserted result in its webview.
+                // Normal translation and the Copy pill keep their existing event contracts.
+                if let Some(id) = tutorial_translation_id.filter(|id| {
+                    backend.inserted
+                        && req.translate_enabled
+                        && app_ctx
+                            .target_guard
+                            .process_id
+                            .is_none_or(|pid| pid == std::process::id())
+                        && execution.status
+                            == crate::voice_intent::executor::VoiceExecutionStatus::Completed
+                        && should_finalize_stt_task(
+                            &self.abort_flag,
+                            &self.active_stt_session_id,
+                            *id,
+                        )
+                }) {
+                    use crate::voice_intent::VoiceIntentKind;
+                    let source = match voice_intent.kind {
+                        VoiceIntentKind::TranslateInsert => Some(raw_text),
+                        VoiceIntentKind::TranslateSelection => {
+                            selected_text_for_execution.as_deref()
+                        }
+                        _ => None,
+                    };
+                    if let Some(source) = source {
+                        let _ = self.app_handle.emit_to(
+                            "main",
+                            "onboarding:translation_result",
+                            serde_json::json!({
+                                "sessionId": id,
+                                "kind": voice_intent.kind,
+                                "source": source,
+                                "text": response.polished_text,
+                                "target": req.target_lang,
+                            }),
+                        );
+                    }
+                }
 
                 let (output_status, output_error) = match execution.status {
                     crate::voice_intent::executor::VoiceExecutionStatus::Completed => (None, None),
@@ -3326,6 +3391,7 @@ impl PipelineHandle {
         let outcome = self
             .polish_text(PolishTextInput {
                 raw_text: utterance,
+                tutorial_translation_id: None,
                 voice_mode: crate::voice_intent::VoiceMode::Ask,
                 config,
                 app_ctx,
@@ -3393,6 +3459,7 @@ impl PipelineHandle {
         let outcome = self
             .polish_text(PolishTextInput {
                 raw_text: text,
+                tutorial_translation_id: None,
                 voice_mode: crate::voice_intent::VoiceMode::Dictate,
                 config,
                 app_ctx,
@@ -4532,6 +4599,37 @@ mod tests {
             Some("Selected paragraph"),
             config,
         )
+    }
+
+    #[test]
+    fn first_run_and_newly_active_targets_are_dispatched_for_both_translation_modes() {
+        use crate::voice_intent::{VoiceIntentKind, VoiceMode};
+
+        let mut config = apply_pipeline_start_options(
+            storage::AppConfig::new_install_default(),
+            PipelineStartOptions {
+                force_translate: true,
+            },
+        );
+        config.translation.targets.push("ja".to_string());
+        for target in ["zh-Hant-HK", "ja"] {
+            config.translation.active_target = target.to_string();
+            let spoken = "Can we meet tomorrow afternoon?";
+            let selection = crate::voice_intent::language::SELECTION_TRANSLATE_INSTRUCTION;
+            let spoken_intent =
+                route_pipeline_voice_intent(VoiceMode::Translate, spoken, None, &config);
+            let selection_intent = translate_selection_intent(selection, &config);
+            assert_eq!(spoken_intent.kind, VoiceIntentKind::TranslateInsert);
+            assert_eq!(selection_intent.kind, VoiceIntentKind::TranslateSelection);
+            assert_eq!(
+                request_translation(&spoken_intent, spoken, &config),
+                (true, target.to_string())
+            );
+            assert_eq!(
+                request_translation(&selection_intent, selection, &config),
+                (true, target.to_string())
+            );
+        }
     }
 
     #[test]

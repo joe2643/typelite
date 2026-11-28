@@ -21,7 +21,8 @@ pub async fn set_active_translation_target(
     config_manager: tauri::State<'_, storage::ConfigManager>,
 ) -> Result<storage::TranslationConfig, String> {
     let _guard = TARGET_SWITCH_LOCK.lock().await;
-    let code = code.trim().to_ascii_lowercase();
+    let code = storage::normalize_translation_code(&code)
+        .ok_or_else(|| "translation_target_not_configured".to_string())?;
     let config = config_manager
         .load()
         .await

@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExercisePage } from '../ExercisePage'
 import { EXERCISES } from '../exercises'
-import type { ExerciseId } from '../exercises'
+import type { ExerciseId, TranslationExerciseResult } from '../exercises'
+import { CANCELLED_AFTER_MS } from '../useExerciseRun'
 import type { ShortcutRole } from '../shortcutConfig'
 import * as tauri from '../../../lib/tauri'
 import { bindingFromHotkey, useAppStore } from '../../../stores/appStore'
@@ -34,6 +35,17 @@ function emit(name: string, payload: unknown) {
   act(() => {
     for (const listener of listeners.get(name) ?? []) listener({ payload })
   })
+}
+
+function startTranslation(sessionId = 1) {
+  emit('onboarding:translation_started', sessionId)
+}
+
+function finishTranslation(
+  translation: Omit<TranslationExerciseResult, 'sessionId'>,
+  sessionId = 1,
+) {
+  emit('onboarding:translation_result', { sessionId, ...translation })
 }
 
 const sleep = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)))
@@ -245,27 +257,92 @@ describe('Translate exercises', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('早晨，我哋聽日下晝可唔可以見面？')).toBeInTheDocument()
 
-    emit('pipeline:voice_mode', 'translate')
+    startTranslation()
     expect(text(line())).toBe('Listening… press Fn to stop.')
 
-    emit('stt:final', '早晨，我哋聽日下晝可唔可以見面？')
     const result = 'Good morning, can we meet tomorrow afternoon?'
-    emit('pipeline:insert_result', { status: 'inserted', charsInserted: result.length })
+    finishTranslation({
+      kind: 'translate_insert',
+      source: '早晨，我哋聽日下晝可唔可以見面？',
+      text: result,
+      target: 'en',
+    })
     paste(result)
     await waitFor(() => expect(line()).toHaveAttribute('data-view', 'success'))
-    expect(within(resultCard()!).getByText('Translated into English.')).toBeInTheDocument()
+    expect(
+      within(resultCard()!).getByText('Result for English. Check the wording.'),
+    ).toBeInTheDocument()
     expect(text(resultCard())).toContain('早晨，我哋聽日下晝可唔可以見面？→Good morning')
     expect(onPassed).toHaveBeenCalledTimes(1)
   })
 
-  it('reads English for another first language and names the Switch key while listening', async () => {
-    setTargets(['ja', 'en'], 'ja')
-    await renderExercise('speakTranslate')
+  it('uses the active Japanese target after English and names the Switch key while listening', async () => {
+    setTargets(['en', 'ja'], 'ja')
+    const { onPassed } = await renderExercise('speakTranslate')
 
     expect(screen.getByText('Good morning, can we meet tomorrow afternoon?')).toBeInTheDocument()
     expect(screen.getByTestId('legend-switch')).not.toHaveClass('tutorial-legend-off')
-    emit('pipeline:voice_mode', 'translate')
+    startTranslation()
     expect(text(line())).toBe('Listening… press Fn to stop, Shift to switch language.')
+    const translated = '明日の午後に会えますか？'
+    finishTranslation({
+      kind: 'translate_insert',
+      source: 'Can we meet tomorrow afternoon?',
+      text: translated,
+      target: 'ja',
+    })
+    paste(translated)
+    await waitFor(() => expect(line()).toHaveAttribute('data-view', 'success'))
+    expect(
+      within(resultCard()!).getByText('Result for 日本語. Check the wording.'),
+    ).toBeInTheDocument()
+    expect(onPassed).toHaveBeenCalledOnce()
+  })
+
+  it('shows the actual spoken source for the default Cantonese target', async () => {
+    setTargets(['zh-Hant-HK'])
+    const { onPassed } = await renderExercise('speakTranslate')
+    const sample = 'Good morning, can we meet tomorrow afternoon?'
+    expect(screen.getByText(sample)).toBeInTheDocument()
+    const source = 'I will send the file at noon.'
+    const translated = '我晏晝十二點會寄份檔案畀你。'
+
+    startTranslation(2)
+    emit('pipeline:state', 'transcribing')
+    finishTranslation({ kind: 'translate_insert', source, text: translated, target: 'zh-Hant-HK' })
+    paste(translated)
+    expect(line()).toHaveAttribute('data-view', 'writing')
+    expect(onPassed).not.toHaveBeenCalled()
+
+    finishTranslation(
+      { kind: 'translate_insert', source, text: translated, target: 'zh-Hant-HK' },
+      2,
+    )
+    await waitFor(() => expect(line()).toHaveAttribute('data-view', 'success'))
+    expect(resultCard()?.querySelector('del')).toHaveTextContent(source)
+    expect(resultCard()).not.toHaveTextContent(sample)
+    expect(onPassed).toHaveBeenCalledOnce()
+  })
+
+  it('does not complete on a generic paste or show the demo as recognized speech', async () => {
+    const { onPassed } = await renderExercise('speakTranslate')
+    vi.useFakeTimers()
+    try {
+      startTranslation()
+      emit('pipeline:state', 'transcribing')
+      const text = 'Qwen ASR 1.7B HK Cantonese'
+      paste(text)
+      emit('pipeline:insert_result', { status: 'inserted', charsInserted: text.length })
+      emit('pipeline:state', 'idle')
+      await act(() => vi.advanceTimersByTimeAsync(CANCELLED_AFTER_MS))
+      await act(() => vi.runOnlyPendingTimersAsync())
+      expect(line()).toHaveAttribute('data-view', 'miss')
+      expect(line()).toHaveTextContent('Couldn’t confirm the translation.')
+      expect(resultCard()).toBeNull()
+      expect(onPassed).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('dims Switch language when the key is off', async () => {
@@ -298,13 +375,18 @@ describe('Translate exercises', () => {
       'Keep the text highlighted, press Fn + Left Shift, then press Fn + Left Shift again without speaking.',
     )
 
-    emit('pipeline:voice_mode', 'translate')
+    startTranslation()
     const result = 'The meeting is at three this afternoon.'
-    emit('pipeline:insert_result', { status: 'inserted', charsInserted: result.length })
+    finishTranslation({
+      kind: 'translate_selection',
+      source: '今天下午三点开会',
+      text: result,
+      target: 'en',
+    })
     paste(result)
     await waitFor(() => expect(line()).toHaveAttribute('data-view', 'success'))
     expect(
-      within(resultCard()!).getByText('Selection translated into English.'),
+      within(resultCard()!).getByText('Result for English. Check the wording.'),
     ).toBeInTheDocument()
     expect(text(resultCard())).toContain('今天下午三点开会→The meeting')
     expect(onPassed).toHaveBeenCalledTimes(1)
@@ -315,9 +397,14 @@ describe('Translate exercises', () => {
     await renderExercise('selectionTranslate')
 
     expect(box()).toHaveValue('The meeting starts at three this afternoon.')
-    emit('pipeline:voice_mode', 'translate')
+    startTranslation()
     const same = 'The meeting starts at 3 this afternoon.'
-    emit('pipeline:insert_result', { status: 'inserted', charsInserted: same.length })
+    finishTranslation({
+      kind: 'translate_selection',
+      source: 'The meeting starts at three this afternoon.',
+      text: same,
+      target: 'ja',
+    })
     paste(same)
     await waitFor(() => expect(line()).toHaveAttribute('data-view', 'miss'))
   })

@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
@@ -20,14 +19,9 @@ export function TranslateLanguages({ onError }: { onError: (error: string | null
   const translation = useAppStore((s) => s.config.translation)
   const switchBinding = useAppStore((s) => s.config.hotkeys.switchLanguage ?? null)
   const updateConfig = useAppStore((s) => s.updateConfig)
-  // The preview's own language; clicking its name cycles it, like the real pill.
-  const [previewActive, setPreviewActive] = useState<string | null>(null)
-
   const targets = translation.targets
   const names = targets.map((code) => targetLanguageLabel(code, t))
-  const activeCode =
-    previewActive && targets.includes(previewActive) ? previewActive : translation.active_target
-  const activeIndex = Math.max(0, targets.indexOf(activeCode))
+  const activeIndex = Math.max(0, targets.indexOf(translation.active_target))
 
   const save = async (next: TranslationConfig) => {
     updateConfig({ translation: next })
@@ -36,6 +30,12 @@ export function TranslateLanguages({ onError }: { onError: (error: string | null
       await persistConfig()
     } catch (error) {
       onError(String(error))
+    }
+  }
+
+  const choose = (code: string) => {
+    if (code !== translation.active_target && targets.includes(code)) {
+      void save({ ...translation, active_target: code })
     }
   }
 
@@ -58,7 +58,14 @@ export function TranslateLanguages({ onError }: { onError: (error: string | null
             return (
               <div key={code} role="listitem" className="lang-slot" title={name}>
                 {targets.length > 1 && <span className="lang-slot-number">{index + 1}</span>}
-                <span className="lang-slot-name">{name}</span>
+                <button
+                  type="button"
+                  className="lang-slot-name"
+                  aria-pressed={code === translation.active_target}
+                  onClick={() => choose(code)}
+                >
+                  {name}
+                </button>
                 <button
                   type="button"
                   className="lang-slot-remove"
@@ -102,7 +109,7 @@ export function TranslateLanguages({ onError }: { onError: (error: string | null
           <TranslatePillPreview
             names={names}
             active={activeIndex}
-            onSwitch={() => setPreviewActive(targets[(activeIndex + 1) % targets.length])}
+            onSwitch={() => choose(targets[(activeIndex + 1) % targets.length])}
           />
         </div>
         <p className="m-0 text-center text-[12px] leading-[1.8] text-text-secondary">
