@@ -201,7 +201,8 @@ mod win {
             }
         }
         let color = if dark {
-            Color(20, 26, 38, 255)
+            // Match the dark Warm Slate paper used by the frontend's solid fallback.
+            Color(30, 30, 29, 255)
         } else {
             Color(246, 248, 252, 255)
         };

@@ -130,7 +130,7 @@ html.dark {
 
 /* Windows main window backdrop surface tokens (Mac keeps macOS NSVisualEffectView glass,
    while `capsule` and `ask` overlays never set data-windows-backdrop). */
-html[data-windows-backdrop='solid'] {
+html:not(.dark)[data-windows-backdrop='solid'] {
   --color-glass: #eef1f6;
   --color-content: #f6f8fc;
   --color-bg-primary: #ffffff;
@@ -140,23 +140,21 @@ html[data-windows-backdrop='solid'] {
 }
 
 html.dark[data-windows-backdrop='solid'] {
-  --color-glass: #101622;
-  --color-content: #141a26;
-  --color-bg-primary: #182030;
-  --color-bg-elevated: #20283a;
-  --color-bg-secondary: #242e42;
-  --color-bg-tertiary: #2d384f;
+  --color-glass: var(--koel-surface);
+  --color-content: var(--koel-paper);
 }
 
-html[data-windows-backdrop='mica'] {
+html:not(.dark)[data-windows-backdrop='mica'] {
   --color-glass: rgba(243, 245, 249, 0.72);
   --color-content: rgba(255, 255, 255, 0.84);
 }
 
-html.dark[data-windows-backdrop='mica'] {
-  --color-glass: rgba(16, 22, 34, 0.72);
-  --color-content: rgba(20, 26, 38, 0.82);
-  --color-bg-elevated: rgba(36, 44, 60, 0.82);
+/* Dark Mica uses the shared Warm Slate tints. Make them opaque when requested. */
+@media (prefers-reduced-transparency: reduce) {
+  html.dark[data-windows-backdrop='mica'] {
+    --color-glass: var(--koel-surface);
+    --color-content: var(--koel-paper);
+  }
 }
 
 @layer base {
@@ -175,6 +173,10 @@ html.dark[data-windows-backdrop='mica'] {
   .dark select optgroup {
     background-color: #1c2434;
     color: #f1f6ff;
+  }
+  html.dark[data-windows-backdrop] :is(select option, select optgroup) {
+    background-color: var(--koel-surface);
+    color: var(--koel-ink);
   }
 }
 
@@ -601,8 +603,8 @@ body,
      white list. macOS shows a native menu and keeps the translucent fill. */
   html.dark[data-windows-backdrop] .popup,
   html.dark[data-windows-backdrop] select.field {
-    background-color: #242e42;
-    color: #f1f6ff;
+    background-color: var(--koel-surface-2);
+    color: var(--koel-ink);
   }
   .popup:focus-visible {
     box-shadow: 0 0 0 2px var(--color-border-focus);
