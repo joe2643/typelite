@@ -213,6 +213,8 @@
       "next": "Next: {{count}} short exercises to try it."
     },
     "translate": {
+      "expandPreview": "Expand preview",
+      "collapsePreview": "Collapse preview",
       "languagesLabel": "Translate into",
       "count": "{{count}} of {{max}}",
       "add": "+ Add",

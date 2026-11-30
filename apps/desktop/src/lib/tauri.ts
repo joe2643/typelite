@@ -1214,3 +1214,8 @@ export async function setCapsuleFrame(
 ): Promise<void> {
   return invoke('set_capsule_frame', { x, y, width, height })
 }
+
+/** The visible part of the review overlay, in logical pixels inside its window. */
+export function setCopyPillHitRect(rect: [number, number, number, number] | null): Promise<void> {
+  return invoke('set_copy_pill_hit_rect', { rect })
+}

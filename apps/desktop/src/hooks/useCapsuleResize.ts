@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useAppStore, type CopyOffer, type PipelineState, type VoiceMode } from '../stores/appStore'
 import { NAME_MAX_WIDTH, useTranslatePill } from '../components/Capsule/translatePill'
 import { WAVEFORM_BARS } from '../lib/waveform'
@@ -112,24 +112,10 @@ function visualLength(text: string, limit = COPY_PILL_SHORT_TEXT * 2): number {
 /** The Copy pill's size: short results get the narrower pill (the language tag takes room too). */
 export function copyPillSize(offer: CopyOffer | null): CapsuleSize {
   if (offer?.selectionSession !== undefined) {
-    const texts = offer.sourceText ? [offer.sourceText, offer.text] : [offer.text]
-    const short = texts.every((text) => !text.includes('\n') && visualLength(text) <= 25)
-    const charsPerLine = short ? 25 : 34
-    const lines = texts.reduce(
-      (total, text) =>
-        total +
-        text
-          .trim()
-          .split(/\r?\n/, 5)
-          .reduce(
-            (count, paragraph) =>
-              count +
-              Math.max(1, Math.ceil(visualLength(paragraph, charsPerLine * 5) / charsPerLine)),
-            0,
-          ),
-      0,
-    )
-    return { width: short ? 350 : 428, height: Math.max(48, 24 + Math.min(6, lines) * 17) }
+    const lines = offer.text
+      .split(/\r?\n/, 5)
+      .reduce((count, line) => count + Math.max(1, Math.ceil(visualLength(line, 250) / 55)), 0)
+    return selectionReviewSize(lines * REVIEW_LINE_HEIGHT, false, null)
   }
   if (!offer) return COPY_PILL_SIZE
   const tag = offer.targetLang ? 4 : 0
@@ -418,6 +404,42 @@ export function capsuleAnchorForMonitor(monitor: MonitorGeometry): CapsuleAnchor
   }
 }
 
+export const REVIEW_LINE_HEIGHT = 19
+export const REVIEW_BODY_MAX_HEIGHT = 5 * REVIEW_LINE_HEIGHT
+// Header and footer (24 each), vertical padding (14), two gaps (8), and the pill border (2).
+const REVIEW_CHROME_HEIGHT = 72
+const REVIEW_COMPACT_WIDTH = 428
+
+export function selectionReviewSize(
+  textHeight: number,
+  expanded: boolean,
+  area: LogicalRect | null,
+): CapsuleSize {
+  if (expanded && area) {
+    return {
+      width: Math.floor((area.width * 2) / 3),
+      height: Math.floor((area.height * 2) / 3),
+    }
+  }
+  const bodyHeight = Math.min(REVIEW_BODY_MAX_HEIGHT, Math.max(REVIEW_LINE_HEIGHT, textHeight))
+  return {
+    width: Math.min(
+      REVIEW_COMPACT_WIDTH,
+      area ? area.width - 2 * CAPSULE_WINDOW_PADDING : Infinity,
+    ),
+    height: REVIEW_CHROME_HEIGHT + bodyHeight,
+  }
+}
+
+/** Keep the review's bottom edge fixed while its native window grows and shrinks. */
+export function selectionReviewOrigin(area: LogicalRect, windowSize: CapsuleSize) {
+  const { width, height } = windowSize
+  return {
+    x: Math.round(area.x + (area.width - width) / 2),
+    y: Math.round(area.y + area.height - height - PILL_BOTTOM_GAP + CAPSULE_WINDOW_PADDING),
+  }
+}
+
 /** The window's top-left for a window of this size, centred on the anchor. */
 export function capsuleOrigin(anchor: CapsuleAnchor, windowWidth: number, windowHeight: number) {
   return {
@@ -483,7 +505,11 @@ export function growFirstSize(current: CapsuleSize, next: CapsuleSize): CapsuleS
  * after it animated smaller, and it hides only after the pill's hide animation (plan `copy-when-no-
  * field`).
  */
-export function useCapsuleResize(doneFlash = false, fadeTarget?: RefObject<HTMLElement | null>) {
+export function useCapsuleResize(
+  doneFlash = false,
+  fadeTarget?: RefObject<HTMLElement | null>,
+  review?: { expanded: boolean; textHeight: number },
+) {
   const pipelineState = useAppStore((s) => s.pipelineState)
   const capsuleExpanded = useAppStore((s) => s.capsuleExpanded)
   const pipelineError = useAppStore((s) => s.pipelineError)
@@ -509,6 +535,7 @@ export function useCapsuleResize(doneFlash = false, fadeTarget?: RefObject<HTMLE
   const typingNudge = useAppStore((s) => s.typingNudge)
   const quietFade = useAppStore((s) => s.quietFade)
   const anchor = useRef<CapsuleAnchor | null>(null)
+  const [workArea, setWorkArea] = useState<LogicalRect | null>(null)
   /** The monitor the pill is anchored to. */
   const anchorMonitor = useRef<string | null>(null)
   const windowHeightNow = useRef(0)
@@ -520,6 +547,9 @@ export function useCapsuleResize(doneFlash = false, fadeTarget?: RefObject<HTMLE
   const wake = useRef<() => void>(() => {})
   const queue = useRef<Promise<void>>(Promise.resolve())
   const followQueued = useRef(false)
+  // Keep the native frame at the full review size. Moving a transparent native window while
+  // its WebView repaints can briefly show the previous frame at the new window's top left.
+  const framedReview = useRef(false)
 
   const hasError = pipelineError !== null
   const shouldShow = getCapsuleVisibility({
@@ -533,23 +563,41 @@ export function useCapsuleResize(doneFlash = false, fadeTarget?: RefObject<HTMLE
     quietFade,
   })
 
+  const reviewing =
+    copyOffer?.selectionSession !== undefined &&
+    !hasError &&
+    !capsuleExpanded &&
+    !contextMenuOpen &&
+    (pipelineState === 'idle' || pipelineState === 'outputting')
+  const reviewArea = reviewing ? workArea : null
+  const reviewExpanded = reviewing && !!review?.expanded
+  const size = reviewing
+    ? selectionReviewSize(
+        review?.textHeight || copyPillSize(copyOffer).height - REVIEW_CHROME_HEIGHT,
+        reviewExpanded,
+        reviewArea,
+      )
+    : getSizeForState(
+        sizeState,
+        capsuleExpanded,
+        hasError,
+        contextMenuOpen,
+        activeVoiceMode,
+        errorHasAction,
+        { nameWidth: translateNameWidth, dots: translateDots },
+        doneFlash,
+        copyOffer,
+        askWithSelection,
+        typingNudge,
+        quietFade,
+      )
+  const frameSize = reviewing && reviewArea ? selectionReviewSize(0, true, reviewArea) : size
+  const windowWidth = reviewing
+    ? frameSize.width + 2 * CAPSULE_WINDOW_PADDING
+    : capsuleWindowWidth(frameSize.width)
+  const windowHeight = frameSize.height + 2 * CAPSULE_WINDOW_PADDING
+
   useEffect(() => {
-    const size = getSizeForState(
-      sizeState,
-      capsuleExpanded,
-      hasError,
-      contextMenuOpen,
-      activeVoiceMode,
-      errorHasAction,
-      { nameWidth: translateNameWidth, dots: translateDots },
-      doneFlash,
-      copyOffer,
-      askWithSelection,
-      typingNudge,
-      quietFade,
-    )
-    const windowWidth = capsuleWindowWidth(size.width)
-    const windowHeight = size.height + 2 * CAPSULE_WINDOW_PADDING
     const myGeneration = ++generation.current
     wake.current()
 
@@ -566,6 +614,14 @@ export function useCapsuleResize(doneFlash = false, fadeTarget?: RefObject<HTMLE
 
     const run = async () => {
       if (generation.current !== myGeneration) return
+      if (
+        reviewing &&
+        framedReview.current &&
+        windowSizeNow.current.width === windowWidth &&
+        windowSizeNow.current.height === windowHeight
+      )
+        return
+      framedReview.current = false
       const {
         getCurrentWindow,
         LogicalSize,
@@ -578,6 +634,7 @@ export function useCapsuleResize(doneFlash = false, fadeTarget?: RefObject<HTMLE
       await win.setFocusable(getCapsuleFocusable()).catch(() => {})
 
       // Re-anchor whenever the capsule appears so it follows the screen being worked on.
+      let area = reviewArea
       const appearing = shouldShow && !visible.current
       if (!anchor.current || appearing) {
         const monitors = await availableMonitors().catch(() => [])
@@ -591,6 +648,8 @@ export function useCapsuleResize(doneFlash = false, fadeTarget?: RefObject<HTMLE
         if (target) {
           anchor.current = capsuleAnchorForMonitor(target)
           anchorMonitor.current = monitorKey(target)
+          area = monitorWorkAreaRect(target)
+          setWorkArea(area)
         }
       }
 
@@ -598,10 +657,13 @@ export function useCapsuleResize(doneFlash = false, fadeTarget?: RefObject<HTMLE
         windowHeightNow.current = height
         windowSizeNow.current = { width, height }
         if (anchor.current) {
-          // The centre stays fixed, so every state is centred on the screen (and the Ask panel
-          // above it). Size and position change in one step (`set_capsule_frame`): two separate
-          // calls would show the window at the new size in the old place for a frame.
-          const origin = capsuleOrigin(anchor.current, width, height)
+          // Keep the review above its bottom edge and other states centred on the usual anchor.
+          // Set size and position together so the window never shows at its old position
+          // with its new size.
+          const origin =
+            reviewing && area
+              ? selectionReviewOrigin(area, { width, height })
+              : capsuleOrigin(anchor.current, width, height)
           await setCapsuleFrame(origin.x, origin.y, width, height).catch(async () => {
             await win.setSize(new LogicalSize(width, height)).catch(() => {})
             await win.setPosition(new LogicalPosition(origin.x, origin.y)).catch(() => {})
@@ -640,6 +702,7 @@ export function useCapsuleResize(doneFlash = false, fadeTarget?: RefObject<HTMLE
 
       await win.show().catch(() => {})
       visible.current = true
+      framedReview.current = reviewing && reviewArea !== null
     }
 
     // Serialize window updates; overlapping async resizes interleave setSize/setPosition.
@@ -661,16 +724,22 @@ export function useCapsuleResize(doneFlash = false, fadeTarget?: RefObject<HTMLE
     quietFade,
     shouldShow,
     setContextMenuReady,
+    reviewing,
+    reviewArea,
+    windowWidth,
+    windowHeight,
   ])
 
   // While visible, follow the cursor to another screen. Moves go through the same queue as
   // resizes, and the new position comes from the anchor maths only (never read back).
   useEffect(() => {
-    if (!shouldShow) return
+    // Keep the review still while the user reads or reaches for Apply.
+    if (!shouldShow || reviewing) return
+    let tracking = true
 
     const follow = async () => {
       followQueued.current = false
-      if (!visible.current || !anchor.current) return
+      if (!tracking || !visible.current || !anchor.current) return
       const {
         getCurrentWindow,
         LogicalPosition,
@@ -687,13 +756,14 @@ export function useCapsuleResize(doneFlash = false, fadeTarget?: RefObject<HTMLE
         cursorLogicalPoint(cursor, primary?.scaleFactor),
         anchorMonitor.current,
       )
-      if (!target || !visible.current) return
+      if (!target || !tracking || !visible.current) return
 
       const element = fadeTarget?.current ?? null
       const fade = element !== null && !prefersReducedMotion()
       if (fade) await fadeTo(element, 0)
       anchor.current = capsuleAnchorForMonitor(target)
       anchorMonitor.current = monitorKey(target)
+      setWorkArea(monitorWorkAreaRect(target))
       const origin = capsuleOrigin(
         anchor.current,
         windowSizeNow.current.width,
@@ -715,21 +785,11 @@ export function useCapsuleResize(doneFlash = false, fadeTarget?: RefObject<HTMLE
       followQueued.current = true
       queue.current = queue.current.then(follow).catch(() => {})
     }, FOLLOW_POLL_MS)
-    return () => clearInterval(timer)
-  }, [shouldShow, fadeTarget])
+    return () => {
+      tracking = false
+      clearInterval(timer)
+    }
+  }, [shouldShow, fadeTarget, reviewing])
 
-  return getSizeForState(
-    sizeState,
-    capsuleExpanded,
-    hasError,
-    contextMenuOpen,
-    activeVoiceMode,
-    errorHasAction,
-    { nameWidth: translateNameWidth, dots: translateDots },
-    doneFlash,
-    copyOffer,
-    askWithSelection,
-    typingNudge,
-    quietFade,
-  )
+  return size
 }

@@ -1,19 +1,44 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { invoke } from '@tauri-apps/api/core'
-import { Check, X } from 'lucide-react'
+import { Check, Maximize2, Minimize2, X } from 'lucide-react'
 import type { CopyOffer } from '../stores/appStore'
 import { targetLanguageLabel } from '../lib/constants'
+import { REVIEW_BODY_MAX_HEIGHT } from '../hooks/useCapsuleResize'
+import { KeyCap } from './ui/KeyCap'
 
 export function SelectionTranslation({
   offer,
+  expanded,
+  onToggleExpanded,
+  onMeasure,
   onError,
 }: {
   offer: CopyOffer
+  expanded: boolean
+  onToggleExpanded: () => void
+  onMeasure: (height: number) => void
   onError: (message: string) => void
 }) {
   const { t } = useTranslation()
   const [busy, setBusy] = useState(false)
+  const [canExpand, setCanExpand] = useState(false)
+  const textRef = useRef<HTMLParagraphElement>(null)
+  useLayoutEffect(() => {
+    const text = textRef.current
+    if (!text || expanded) return
+    const measure = () => {
+      if (text.offsetHeight === 0) return
+      onMeasure(text.offsetHeight)
+      setCanExpand(text.offsetHeight > REVIEW_BODY_MAX_HEIGHT)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(text)
+    return () => observer.disconnect()
+  }, [expanded, onMeasure, offer.text])
+
   async function resolve(apply: boolean) {
     if (busy || (apply && offer.selectionApplied)) return
     setBusy(true)
@@ -28,39 +53,71 @@ export function SelectionTranslation({
       setBusy(false)
     }
   }
+  const original = offer.sourceText?.replace(/\s+/g, ' ').trim()
+  const resultLabel = offer.targetLang
+    ? targetLanguageLabel(offer.targetLang, t)
+    : t('translate.replacement')
+
   return (
     <section
       className="pill-translation-review"
-      aria-label={t('translate.apply')}
+      aria-label={resultLabel}
       onPointerDown={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
-      onMouseDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => {
+        if (e.target instanceof Element && e.target.closest('button')) e.preventDefault()
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      }}
     >
-      <div className="pill-translation-comparison">
-        {offer.sourceText && (
-          <>
-            <span className="pill-lang pill-translation-original">{t('translate.original')}</span>
-            <p className="pill-translation-text pill-translation-original">{offer.sourceText}</p>
-          </>
-        )}
-        <span className="pill-lang">
-          {offer.targetLang ? targetLanguageLabel(offer.targetLang, t) : t('translate.replacement')}
+      <header className="pill-translation-header">
+        <span className="ask-glass-question" title={original}>
+          {original ? (
+            <>
+              {t('translate.original')}; <b>{original}</b>
+            </>
+          ) : (
+            resultLabel
+          )}
         </span>
-        <p className="pill-translation-text" lang={offer.targetLang ?? undefined}>
-          {offer.text}
-        </p>
-      </div>
-      <div className="flex shrink-0 items-center gap-1">
         <button
           type="button"
           disabled={busy}
-          aria-label={t(offer.selectionApplied ? 'ask.close' : 'common.cancel')}
-          title={t('capsule.cancelHint')}
-          className="shrink-0 rounded-full border-none bg-transparent p-1 text-white/70 transition-colors hover:bg-white/15 hover:text-white"
+          aria-label={t(offer.selectionApplied ? 'common.close' : 'common.cancel')}
+          title={t('askPanel.close')}
+          className="ask-glass-close"
           onClick={() => void resolve(false)}
         >
-          <X size={12} aria-hidden="true" />
+          <X size={13} aria-hidden="true" />
         </button>
+      </header>
+      <div className="pill-translation-body">
+        <p ref={textRef} className="pill-translation-text" lang={offer.targetLang ?? undefined}>
+          {offer.text}
+        </p>
+      </div>
+      <footer className="pill-translation-footer">
+        <span className="ask-glass-hint">
+          <KeyCap name="Escape" className="" /> {t('askPanel.escToClose')}
+        </span>
+        {(canExpand || expanded) && (
+          <button
+            className="ask-glass-close"
+            type="button"
+            aria-expanded={expanded}
+            aria-label={t(expanded ? 'translate.collapsePreview' : 'translate.expandPreview')}
+            title={t(expanded ? 'translate.collapsePreview' : 'translate.expandPreview')}
+            onClick={onToggleExpanded}
+          >
+            {expanded ? (
+              <Minimize2 size={13} aria-hidden="true" />
+            ) : (
+              <Maximize2 size={13} aria-hidden="true" />
+            )}
+          </button>
+        )}
         {offer.selectionApplied ? (
           <span
             className="inline-flex items-center gap-1 px-2 text-[11px] text-white/90"
@@ -78,7 +135,7 @@ export function SelectionTranslation({
             {t('translate.apply')}
           </button>
         )}
-      </div>
+      </footer>
     </section>
   )
 }

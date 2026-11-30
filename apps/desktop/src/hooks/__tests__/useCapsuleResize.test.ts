@@ -4,6 +4,8 @@ import {
   capsuleAnchorForMonitor,
   capsuleOrigin,
   copyPillSize,
+  selectionReviewSize,
+  selectionReviewOrigin,
   cursorLogicalPoint,
   monitorWorkAreaRect,
   PILL_BOTTOM_GAP,
@@ -572,7 +574,20 @@ describe('Ask pill with a highlight', () => {
 it('fits selection reviews to short and multiline results with a height limit', () => {
   const size = (text: string) =>
     copyPillSize({ text, sourceText: '原文', targetLang: 'en', selectionSession: 42 })
-  expect(size('Short translation.')).toEqual({ width: 350, height: 58 })
-  expect(size('First paragraph.\nSecond paragraph.')).toEqual({ width: 428, height: 75 })
-  expect(size('字'.repeat(500))).toEqual({ width: 428, height: 126 })
+  expect(size('Short translation.')).toEqual({ width: 428, height: 91 })
+  expect(size('First paragraph.\nSecond paragraph.')).toEqual({ width: 428, height: 110 })
+  expect(size('字'.repeat(500))).toEqual({ width: 428, height: 167 })
+})
+
+it('anchors both review sizes to the same bottom edge inside their own monitor work area', () => {
+  const area = { x: -1440, y: 24, width: 1440, height: 840 }
+  const expanded = selectionReviewSize(300, true, area)
+  expect(expanded).toEqual({ width: 960, height: 560 })
+  const window = { width: expanded.width + 24, height: expanded.height + 24 }
+  const compactWindow = { width: 452, height: 191 }
+  const expandedOrigin = selectionReviewOrigin(area, window)
+  const compactOrigin = selectionReviewOrigin(area, compactWindow)
+  expect(expandedOrigin).toEqual({ x: -1212, y: 276 })
+  expect(compactOrigin).toEqual({ x: -946, y: 669 })
+  expect(expandedOrigin.y + window.height).toBe(compactOrigin.y + compactWindow.height)
 })

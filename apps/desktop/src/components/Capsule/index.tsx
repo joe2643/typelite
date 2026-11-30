@@ -1,8 +1,9 @@
-import { useRef, useCallback, useEffect, useState } from 'react'
+import { useRef, useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useAppStore, type CopyOffer, type PipelineState } from '../../stores/appStore'
 import { useRecording } from '../../hooks/useRecording'
 import {
+  CAPSULE_WINDOW_PADDING,
   getCapsuleState,
   getCapsuleVisibility,
   getPillSize,
@@ -10,7 +11,7 @@ import {
   type CapsuleSize,
 } from '../../hooks/useCapsuleResize'
 import { SelectionTranslation } from '../SelectionTranslation'
-import { dismissCopyOffer, stopAskFlow } from '../../lib/tauri'
+import { dismissCopyOffer, setCopyPillHitRect, stopAskFlow } from '../../lib/tauri'
 import { CapsulePreparing } from './CapsulePreparing'
 import { CapsuleRecording } from './CapsuleRecording'
 import { CapsuleProcessing } from './CapsuleProcessing'
@@ -213,11 +214,25 @@ export function Capsule() {
   const isDragging = useRef(false)
 
   const rootRef = useRef<HTMLDivElement>(null)
+  const shellRef = useRef<HTMLDivElement>(null)
 
   const hasError = pipelineError !== null
   const doneFlash = useDoneFlash(pipelineState, hasError)
   useQuietFadeTimer(quietFade)
-  useCapsuleResize(doneFlash, rootRef)
+  const session = copyOffer?.selectionSession
+  const [review, setReview] = useState({ session, expanded: false, textHeight: 0 })
+  if (review.session !== session) {
+    setReview({ session, expanded: false, textHeight: 0 })
+  }
+  const layoutSize = useCapsuleResize(doneFlash, rootRef, review)
+  const measureReview = useCallback((textHeight: number) => {
+    setReview((current) =>
+      current.textHeight === textHeight ? current : { ...current, textHeight },
+    )
+  }, [])
+  const toggleReview = useCallback(() => {
+    setReview((current) => ({ ...current, expanded: !current.expanded }))
+  }, [])
   const askSearching = useAppStore((s) => s.askSearched)
   const askSearchingNow = useAppStore((s) => s.askStage === 'searching')
 
@@ -231,14 +246,17 @@ export function Capsule() {
     copyOffer?.selectionSession !== undefined,
   )
   // Ask's thinking state while it searches the web has the wider pill, as the window does.
-  const liveSize = getPillSize(
-    liveState === 'ask_thinking' && askSearching ? 'ask_searching' : liveState,
-    activeVoiceMode,
-    errorHasAction,
-    translatePill,
-    copyOffer,
-    askSelectionPreview !== null,
-  )
+  const liveSize =
+    liveState === 'copy' && session !== undefined
+      ? layoutSize
+      : getPillSize(
+          liveState === 'ask_thinking' && askSearching ? 'ask_searching' : liveState,
+          activeVoiceMode,
+          errorHasAction,
+          translatePill,
+          copyOffer,
+          askSelectionPreview !== null,
+        )
   // Plan `ask-panel-above-pill`: an Ask edit that replaced the highlight flashes "Replaced".
   const replacedSelection = askSelectionPreview !== null && lastInsertStatus === 'inserted'
   const visible = getCapsuleVisibility({
@@ -280,6 +298,32 @@ export function Capsule() {
   }
   const capsuleState = shown.current.state
   const capsuleShellSize = shown.current.size
+  const showingReview =
+    capsuleState === 'copy' && shown.current.copyOffer?.selectionSession !== undefined
+  useLayoutEffect(() => {
+    const shell = shellRef.current
+    const root = rootRef.current
+    if (!visible || !showingReview || !shell || !root || typeof ResizeObserver === 'undefined') {
+      return
+    }
+    let last = ''
+    const report = () => {
+      const { x, y, width, height } = shell.getBoundingClientRect()
+      const rect = [x, y, width, height].map(Math.round) as [number, number, number, number]
+      const key = rect.join(',')
+      if (key === last) return
+      last = key
+      void setCopyPillHitRect(rect).catch(() => {})
+    }
+    const observer = new ResizeObserver(report)
+    observer.observe(shell)
+    observer.observe(root)
+    report()
+    return () => {
+      observer.disconnect()
+      void setCopyPillHitRect(null).catch(() => {})
+    }
+  }, [visible, showingReview])
   const auroraLayers = visible
     ? auroraLayersFor(capsuleState, shown.current.drainFrom, reducedMotion === true)
     : []
@@ -367,24 +411,25 @@ export function Capsule() {
   return (
     <div
       ref={rootRef}
-      className="w-full h-full flex items-center justify-center relative"
-      style={{ background: 'transparent' }}
+      className={`relative flex h-full w-full justify-center ${showingReview ? 'items-end' : 'items-center'}`}
+      style={{
+        background: 'transparent',
+        paddingBottom: showingReview ? CAPSULE_WINDOW_PADDING : undefined,
+      }}
       onContextMenu={handleContextMenu}
     >
       {/* Persistent outer shell — the dark glass pill. Its width, height and corners animate
           with CSS (`.pill` in globals.css); hiding slides it down and fades it (`.pill-gone`).
-          The root's flex layout centres it, so while its width animates it grows on both sides,
-          as the window does. Not `left: 50%` plus `translate(-50%)`: WebKit keeps that
-          percentage from the start of the animation, so the pill grew to the right and then
-          snapped back to the centre. */}
+          The root centres the shell horizontally and aligns reviews to the bottom inset,
+          so their animated height changes grow upward inside the larger native frame. */}
       <div
+        ref={shellRef}
         className={`pill rounded-full pointer-events-auto shrink-0 ${
           capsuleState === 'error' ? 'pill-error' : ''
         } ${capsuleState === 'nudge' ? 'pill-nudge' : ''} ${capsuleState === 'quiet' ? 'pill-quiet' : ''} ${visible ? '' : 'pill-gone'} ${appearing ? 'pill-size-instant' : ''}`}
         style={{
           ...capsuleShellSize,
-          borderRadius:
-            copyOffer?.selectionSession !== undefined ? 16 : capsuleShellSize.height / 2,
+          borderRadius: showingReview ? 16 : capsuleShellSize.height / 2,
         }}
         data-testid="capsule-shell"
         data-visible={visible}
@@ -469,8 +514,11 @@ export function Capsule() {
               shown.current.copyOffer &&
               (shown.current.copyOffer.selectionSession !== undefined ? (
                 <SelectionTranslation
-                  key={offerKey(shown.current.copyOffer)}
+                  key={shown.current.copyOffer.selectionSession}
                   offer={shown.current.copyOffer}
+                  expanded={review.expanded}
+                  onToggleExpanded={toggleReview}
+                  onMeasure={measureReview}
                   onError={(message) => useAppStore.getState().setPipelineError(message)}
                 />
               ) : (

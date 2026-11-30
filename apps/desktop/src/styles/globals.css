@@ -1636,10 +1636,10 @@ body,
     position: relative;
     z-index: 1;
     display: flex;
-    align-items: center;
-    gap: 8px;
+    flex-direction: column;
+    gap: 4px;
     height: 100%;
-    padding: 8px 10px 8px 12px;
+    padding: 8px 10px 6px 14px;
     background:
       radial-gradient(
         ellipse at top left,
@@ -1652,34 +1652,29 @@ body,
         transparent 65%
       );
   }
-  .pill-translation-comparison {
-    display: grid;
-    grid-template-columns: fit-content(88px) minmax(0, 1fr);
-    align-items: start;
-    gap: 4px 8px;
-    flex: 1;
-    min-width: 0;
-    max-height: 100%;
-    overflow: auto;
-    scrollbar-width: thin;
+  .pill-translation-header,
+  .pill-translation-footer {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
   }
-  .pill-translation-comparison .pill-lang {
-    justify-self: start;
-    max-width: 88px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .pill-translation-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-gutter: stable;
   }
   .pill-translation-text {
     margin: 0;
     overflow-wrap: anywhere;
-    font-size: 12px;
-    line-height: 17px;
+    font-size: 13px;
+    line-height: 19px;
     white-space: pre-wrap;
     user-select: text;
-  }
-  .pill-translation-original {
-    color: rgba(255, 255, 255, 0.7);
   }
 
   /* The Copy button; its border is the countdown ring. */
