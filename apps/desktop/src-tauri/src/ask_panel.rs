@@ -539,7 +539,9 @@ pub fn close(app: &tauri::AppHandle) -> bool {
         // Plan `ask-panel-select-text`: give key back first, so keyboard focus is in the
         // user's app before a new run reads its highlight or pastes.
         crate::overlay_window::set_key(&window, false);
-        let _ = window.hide();
+        // Pair the native Windows ShowWindow call with its hide path. Tauri's cached
+        // visibility can still be false because the window was shown without activation.
+        crate::overlay_window::set_visible_no_activate(&window, false);
         #[cfg(target_os = "windows")]
         crate::overlay_window::restrict_window_region(&window, None);
         if was_open {
