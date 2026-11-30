@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useAppStore, type CopyOffer, type PipelineState } from '../../stores/appStore'
 import { useRecording } from '../../hooks/useRecording'
 import {
+  CAPSULE_WINDOW_PADDING,
   getCapsuleState,
   getCapsuleVisibility,
   getPillSize,
@@ -296,6 +297,8 @@ export function Capsule() {
   }
   const capsuleState = shown.current.state
   const capsuleShellSize = shown.current.size
+  const showingReview =
+    capsuleState === 'copy' && shown.current.copyOffer?.selectionSession !== undefined
   const auroraLayers = visible
     ? auroraLayersFor(capsuleState, shown.current.drainFrom, reducedMotion === true)
     : []
@@ -383,26 +386,24 @@ export function Capsule() {
   return (
     <div
       ref={rootRef}
-      className="w-full h-full flex items-center justify-center relative"
-      style={{ background: 'transparent' }}
+      className={`relative flex h-full w-full justify-center ${showingReview ? 'items-end' : 'items-center'}`}
+      style={{
+        background: 'transparent',
+        paddingBottom: showingReview ? CAPSULE_WINDOW_PADDING : undefined,
+      }}
       onContextMenu={handleContextMenu}
     >
       {/* Persistent outer shell — the dark glass pill. Its width, height and corners animate
           with CSS (`.pill` in globals.css); hiding slides it down and fades it (`.pill-gone`).
-          The root's flex layout centres it, so while its width animates it grows on both sides,
-          as the window does. Not `left: 50%` plus `translate(-50%)`: WebKit keeps that
-          percentage from the start of the animation, so the pill grew to the right and then
-          snapped back to the centre. */}
+          The root centres the shell horizontally and aligns reviews to the bottom inset,
+          so their animated height changes grow upward inside the larger native frame. */}
       <div
         className={`pill rounded-full pointer-events-auto shrink-0 ${
           capsuleState === 'error' ? 'pill-error' : ''
         } ${capsuleState === 'nudge' ? 'pill-nudge' : ''} ${capsuleState === 'quiet' ? 'pill-quiet' : ''} ${visible ? '' : 'pill-gone'} ${appearing ? 'pill-size-instant' : ''}`}
         style={{
           ...capsuleShellSize,
-          borderRadius:
-            capsuleState === 'copy' && shown.current.copyOffer?.selectionSession !== undefined
-              ? 16
-              : capsuleShellSize.height / 2,
+          borderRadius: showingReview ? 16 : capsuleShellSize.height / 2,
         }}
         data-testid="capsule-shell"
         data-visible={visible}

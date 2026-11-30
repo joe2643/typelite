@@ -431,19 +431,12 @@ export function selectionReviewSize(
   }
 }
 
-export function selectionReviewOrigin(
-  area: LogicalRect,
-  windowSize: CapsuleSize,
-  expanded: boolean,
-) {
+/** Keep the review's bottom edge fixed while its native window grows and shrinks. */
+export function selectionReviewOrigin(area: LogicalRect, windowSize: CapsuleSize) {
   const { width, height } = windowSize
   return {
     x: Math.round(area.x + (area.width - width) / 2),
-    y: Math.round(
-      expanded
-        ? area.y + (area.height - height) / 2
-        : area.y + area.height - height - PILL_BOTTOM_GAP + CAPSULE_WINDOW_PADDING,
-    ),
+    y: Math.round(area.y + area.height - height - PILL_BOTTOM_GAP + CAPSULE_WINDOW_PADDING),
   }
 }
 
@@ -652,12 +645,12 @@ export function useCapsuleResize(
         windowHeightNow.current = height
         windowSizeNow.current = { width, height }
         if (anchor.current) {
-          // The centre stays fixed, so every state is centred on the screen (and the Ask panel
-          // above it). Size and position change in one step (`set_capsule_frame`): two separate
-          // calls would show the window at the new size in the old place for a frame.
+          // Keep the review above its bottom edge and other states centred on the usual anchor.
+          // Set size and position together so the window never shows at its old position
+          // with its new size.
           const origin =
             reviewing && area
-              ? selectionReviewOrigin(area, { width, height }, reviewExpanded)
+              ? selectionReviewOrigin(area, { width, height })
               : capsuleOrigin(anchor.current, width, height)
           await setCapsuleFrame(origin.x, origin.y, width, height).catch(async () => {
             await win.setSize(new LogicalSize(width, height)).catch(() => {})
@@ -719,7 +712,6 @@ export function useCapsuleResize(
     shouldShow,
     setContextMenuReady,
     reviewing,
-    reviewExpanded,
     reviewArea,
     windowWidth,
     windowHeight,

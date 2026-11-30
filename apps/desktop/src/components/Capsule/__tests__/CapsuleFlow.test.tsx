@@ -404,6 +404,8 @@ it('expands a long replacement, preserves expansion after Apply, and resets for 
     const offer = { text: 'Long replacement', targetLang: null, selectionSession: 42 }
     useAppStore.setState({ pipelineState: 'idle', copyOffer: offer })
     render(<Capsule />)
+    const root = screen.getByTestId('capsule-shell').parentElement
+    expect(root).toHaveClass('items-end')
     const expand = screen.getByRole('button', { name: 'translate.expandPreview' })
     expect(expand).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(expand)
@@ -411,6 +413,7 @@ it('expands a long replacement, preserves expansion after Apply, and resets for 
       'aria-expanded',
       'true',
     )
+    expect(root).toHaveClass('items-end')
     act(() => useAppStore.setState({ copyOffer: { ...offer, selectionApplied: true } }))
     expect(screen.getByRole('button', { name: 'translate.collapsePreview' })).toBeInTheDocument()
     textHeight.mockReturnValue(19)

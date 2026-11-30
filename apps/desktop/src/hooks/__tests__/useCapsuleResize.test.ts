@@ -579,14 +579,15 @@ it('fits selection reviews to short and multiline results with a height limit', 
   expect(size('字'.repeat(500))).toEqual({ width: 428, height: 167 })
 })
 
-it('fits expanded selection reviews inside their own monitor work area', () => {
+it('anchors both review sizes to the same bottom edge inside their own monitor work area', () => {
   const area = { x: -1440, y: 24, width: 1440, height: 840 }
   const expanded = selectionReviewSize(300, true, area)
   expect(expanded).toEqual({ width: 960, height: 560 })
   const window = { width: expanded.width + 24, height: expanded.height + 24 }
-  expect(selectionReviewOrigin(area, window, true)).toEqual({ x: -1212, y: 152 })
-  expect(selectionReviewOrigin(area, { width: 452, height: 191 }, false)).toEqual({
-    x: -946,
-    y: 669,
-  })
+  const compactWindow = { width: 452, height: 191 }
+  const expandedOrigin = selectionReviewOrigin(area, window)
+  const compactOrigin = selectionReviewOrigin(area, compactWindow)
+  expect(expandedOrigin).toEqual({ x: -1212, y: 276 })
+  expect(compactOrigin).toEqual({ x: -946, y: 669 })
+  expect(expandedOrigin.y + window.height).toBe(compactOrigin.y + compactWindow.height)
 })
