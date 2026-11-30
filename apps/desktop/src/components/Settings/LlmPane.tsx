@@ -269,18 +269,6 @@ export function LlmPane() {
       </div>
       {polishAdvancedOpen && (
         <Group flush className="mt-2">
-          <Row
-            label={t('settings.selectedTextContext')}
-            help={t('settings.selectedTextContextDesc')}
-          >
-            <Toggle
-              checked={config.selected_text_enabled}
-              onChange={(checked) => updateConfig({ selected_text_enabled: checked })}
-              label={t('settings.selectedTextContext')}
-              hideLabel
-            />
-          </Row>
-
           {config.polish_enabled && (
             <Row label={t('settings.cursorContext')} help={t('settings.cursorContextDesc')}>
               <Toggle

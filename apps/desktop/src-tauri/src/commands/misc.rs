@@ -341,6 +341,9 @@ pub fn set_shortcut_gate(
     if previous == gate {
         return Ok(());
     }
+    if let Some(pipeline) = app.try_state::<crate::pipeline::PipelineHandle>() {
+        pipeline.dismiss_tutorial_selection();
+    }
     tracing::info!("Shortcut gate: {}", gate.describe());
     if let Some(role) =
         crate::shortcut_gate::run_to_cancel(&gate, crate::hotkey::active_run_role(&app))

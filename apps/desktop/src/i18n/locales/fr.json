@@ -465,8 +465,6 @@
     "askAnything": "Demander n’importe quoi",
     "askAnythingDesc": "Question vocale, réponse unique. Aucun historique de discussion.",
     "tryAsk": "Essayer Demander",
-    "selectedTextContext": "Utiliser le texte sélectionné en dictée",
-    "selectedTextContextDesc": "La dictée lit la sélection et l’envoie à l’IA comme contexte, pour que vous puissiez dire « raccourcis ceci » dessus. Utilise plus de jetons d’IA. Demander et Traduire lisent toujours la sélection.",
     "cursorContext": "Utiliser le texte avant le curseur",
     "cursorContextDesc": "La dictée lit jusqu’à environ 300 caractères avant le curseur dans le champ et les envoie à l’IA avec vos mots, pour qu’ils prolongent ce qui est déjà écrit : majuscules, ponctuation, langue. Jamais dans les champs de mot de passe.",
     "targetLanguage": "Traduire en",
@@ -821,6 +819,7 @@
   "translate": {
     "apply": "Appliquer",
     "original": "Original",
+    "replacement": "Remplacement",
     "selectionChanged": "Sélectionnez de nouveau le texte et réessayez.",
     "targetsLabel": "Langues de traduction",
     "remove": "Retirer",

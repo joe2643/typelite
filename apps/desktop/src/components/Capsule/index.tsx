@@ -228,6 +228,7 @@ export function Capsule() {
     copyOffer !== null,
     typingNudge,
     quietFade,
+    copyOffer?.selectionSession !== undefined,
   )
   // Ask's thinking state while it searches the web has the wider pill, as the window does.
   const liveSize = getPillSize(
@@ -294,7 +295,9 @@ export function Capsule() {
 
   // Any new run (Ask too) closes the Copy pill.
   useEffect(() => {
-    if (pipelineState === 'idle' || useAppStore.getState().copyOffer === null) return
+    const offer = useAppStore.getState().copyOffer
+    if (pipelineState === 'idle' || !offer) return
+    if (pipelineState === 'outputting' && offer.selectionSession !== undefined) return
     setCopyOffer(null)
     dismissCopyOffer().catch(() => {})
   }, [pipelineState, setCopyOffer])

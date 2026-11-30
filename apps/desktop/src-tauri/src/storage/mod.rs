@@ -1148,7 +1148,6 @@ pub struct AppConfig {
     pub paste_shortcut: String,
     pub windows_sendinput_newline_mode: String,
     pub streaming_insert_enabled: bool,
-    pub selected_text_enabled: bool,
     /// Plan `cursor-context`: Dictate sends the text before the cursor to polish as context.
     /// Off by default: it sends what the field holds to the AI on every dictation.
     pub cursor_context_enabled: bool,
@@ -1236,7 +1235,6 @@ impl Default for AppConfig {
             paste_shortcut: "ctrlV".to_string(),
             windows_sendinput_newline_mode: "enter".to_string(),
             streaming_insert_enabled: false,
-            selected_text_enabled: false,
             cursor_context_enabled: false,
             theme: "system".to_string(),
             auto_start: true,
@@ -3770,7 +3768,6 @@ mod tests {
             "hotkey": "Ctrl+/",
             "hotkey_mode": "hold",
             "output_mode": "keyboard",
-            "selected_text_enabled": false,
             "theme": "system",
             "auto_start": false,
             "close_to_tray": true,

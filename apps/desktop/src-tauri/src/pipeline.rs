@@ -116,7 +116,6 @@ fn request_accessibility_permission_prompt() -> bool {
 }
 
 /// Delay before capturing selected text to ensure hotkey modifiers are released.
-const SELECTED_TEXT_CAPTURE_DELAY_MS: u64 = 60;
 /// Interval for polling audio volume during recording.
 pub(crate) const VOLUME_POLL_INTERVAL_MS: u64 = 30;
 /// Plan `copy-when-no-field`: how long to wait before a second look at a field that seemed not
@@ -304,13 +303,23 @@ fn route_pipeline_voice_intent(
         None => crate::voice_intent::SpeechLanguageMode::Automatic,
         Some(language) => crate::voice_intent::SpeechLanguageMode::Explicit(language),
     };
-    crate::voice_intent::VoiceIntentRouter::route(crate::voice_intent::VoiceRouteRequest {
-        mode,
-        utterance: raw_text,
-        has_selected_text: selected_text_has_content(selected_text),
-        speech_language,
-        flags: config.voice_routing_flags,
-    })
+    let mut intent =
+        crate::voice_intent::VoiceIntentRouter::route(crate::voice_intent::VoiceRouteRequest {
+            mode,
+            utterance: raw_text,
+            has_selected_text: selected_text_has_content(selected_text),
+            speech_language,
+            flags: config.voice_routing_flags,
+        });
+    // Ask owns questions about a highlight. Dictate proposes replacement speech unless the
+    // router found an explicit edit or translation command.
+    if mode == crate::voice_intent::VoiceMode::Dictate
+        && intent.kind == crate::voice_intent::VoiceIntentKind::AskSelection
+    {
+        intent.kind = crate::voice_intent::VoiceIntentKind::DictateInsert;
+        intent.placement = crate::voice_intent::VoiceOutputPlacement::ReplaceSelection;
+    }
+    intent
 }
 
 /// Whether the AI request translates, and into which language. Plan
@@ -1150,10 +1159,30 @@ struct SelectionPreview {
     id: u64,
     source: String,
     text: String,
-    target: String,
+    target: Option<String>,
     guard: TargetAppGuard,
     app: String,
     tutorial: bool,
+    status: SelectionReviewStatus,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SelectionReviewStatus {
+    Pending,
+    AwaitingTutorial,
+    Applied,
+}
+
+impl SelectionPreview {
+    fn offer(&self) -> crate::copy_pill::CopyOffer {
+        crate::copy_pill::CopyOffer {
+            text: self.text.clone(),
+            target_lang: self.target.clone(),
+            selection_session: Some(self.id),
+            source_text: Some(self.source.clone()),
+            selection_applied: (self.status == SelectionReviewStatus::Applied).then_some(true),
+        }
+    }
 }
 
 struct PolishTextInput<'a> {
@@ -1723,7 +1752,7 @@ impl PipelineHandle {
                 .snapshot_for_recording_enabled(config_data.context_adaptation_enabled),
         );
         let mut defer_copy = false;
-        let highlight = if options.force_translate {
+        let highlight = {
             #[cfg(target_os = "macos")]
             {
                 *self
@@ -1747,8 +1776,6 @@ impl PipelineHandle {
             } else {
                 tokio::task::block_in_place(crate::selection::capture_selected_text)
             }
-        } else {
-            None
         };
         self.defer_selection_copy
             .store(defer_copy, Ordering::Release);
@@ -2334,64 +2361,37 @@ impl PipelineHandle {
         }
         crate::refresh_tray(&self.app_handle);
 
-        // Capture selected text now — hotkey is released so Ctrl+C won't conflict.
-        // Small delay to ensure hotkey modifiers are fully released (especially in toggle mode).
-        let config_data = self
-            .preloaded_config
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .unwrap_or_default();
-        // Plan `translate-selection-panel`: Translate always reads the highlight; Dictate only
-        // with "Use selected text as polish context" on.
-        let run_voice_mode = self
-            .preloaded_voice_mode
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .unwrap_or(crate::voice_intent::VoiceMode::Dictate);
-        let selected_text = if run_voice_mode == crate::voice_intent::VoiceMode::Translate {
-            if self.defer_selection_copy.swap(false, Ordering::AcqRel) {
-                let app_matches = self
-                    .preloaded_app_ctx
+        // Hold shortcuts defer clipboard capture until their modifiers are released.
+        let selected_text = if self.defer_selection_copy.swap(false, Ordering::AcqRel) {
+            let app_matches = self
+                .preloaded_app_ctx
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|ctx| {
+                    !ctx.target_guard.is_empty()
+                        && self
+                            .context_detector
+                            .target_still_matches_now(&ctx.target_guard)
+                });
+            #[cfg(target_os = "macos")]
+            let app_matches = app_matches
+                && self
+                    .selection_anchor
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .as_ref()
-                    .is_some_and(|ctx| {
-                        !ctx.target_guard.is_empty()
-                            && self
-                                .context_detector
-                                .target_still_matches_now(&ctx.target_guard)
-                    });
-                #[cfg(target_os = "macos")]
-                let app_matches = app_matches
-                    && self
-                        .selection_anchor
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .as_ref()
-                        .is_none_or(|a| a.still_matches());
-                if !app_matches {
-                    self.abort();
-                    anyhow::bail!("The selection target changed during recording");
-                }
-                tokio::task::block_in_place(|| self.capture_selected_text())
-            } else {
-                self.preloaded_selected_text
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take()
+                    .is_none_or(|a| a.still_matches());
+            if !app_matches {
+                self.abort();
+                anyhow::bail!("The selection target changed during recording");
             }
-        } else if crate::selection::should_capture_selection(
-            run_voice_mode,
-            config_data.selected_text_enabled,
-        ) {
-            tokio::time::sleep(std::time::Duration::from_millis(
-                SELECTED_TEXT_CAPTURE_DELAY_MS,
-            ))
-            .await;
             tokio::task::block_in_place(|| self.capture_selected_text())
         } else {
-            None
+            self.preloaded_selected_text
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
         };
         tracing::info!(
             "Selected text result: len={}",
@@ -2787,8 +2787,30 @@ impl PipelineHandle {
             .with_error_code("voice_route_failed");
         };
         // Plan `translation-language-presets`: a translation uses its language's AI preset.
-        let review_selection = voice_mode == crate::voice_intent::VoiceMode::Translate
-            && selected_text_has_content(selected_text.as_deref());
+        let selected_text_for_execution = selected_text.clone();
+        let reviewed_source = session_id.zip(
+            selected_text_for_execution
+                .as_deref()
+                .filter(|source| !source.trim().is_empty())
+                .filter(|_| voice_mode != crate::voice_intent::VoiceMode::Ask),
+        );
+        let stage_review = |text: &str, target: Option<String>| {
+            if let Some((id, source)) = reviewed_source {
+                self.stage_selection_preview(SelectionPreview {
+                    id,
+                    source: source.to_string(),
+                    text: text.to_string(),
+                    target,
+                    guard: app_ctx.target_guard.clone(),
+                    app: app_ctx.profile.app_label.clone(),
+                    tutorial: tutorial_translation_id == Some(id),
+                    status: SelectionReviewStatus::Pending,
+                });
+            }
+        };
+        let review_selection = reviewed_source.is_some();
+        let plain_replacement = review_selection
+            && voice_intent.kind == crate::voice_intent::VoiceIntentKind::DictateInsert;
         let (translate_enabled, target_lang) =
             request_translation(&voice_intent, provider_text, config);
         let ai_preset = request_ai_preset(config, translate_enabled, &target_lang);
@@ -2802,6 +2824,13 @@ impl PipelineHandle {
 
         // Polish off: paste the raw transcript. (The AI preset API key is optional.)
         if !config.polish_enabled {
+            if plain_replacement {
+                stage_review(provider_text, None);
+                return PolishTextOutcome::normal(
+                    provider_text.to_string(),
+                    std::time::Duration::ZERO,
+                );
+            }
             if selected_text_command_requires_llm(selected_text.as_deref())
                 || voice_intent_requires_generated_output(voice_intent.kind)
             {
@@ -2910,7 +2939,6 @@ impl PipelineHandle {
             }
         });
 
-        let selected_text_for_execution = selected_text.clone();
         // A translated result shows its language in the Copy pill.
         let polished_copy_pill = copy_pill.as_ref().map(|_| crate::copy_pill::CopyPillRun {
             target_lang: translate_enabled.then(|| target_lang.clone()),
@@ -2925,14 +2953,14 @@ impl PipelineHandle {
         // Plain dictation: no translation, no selected text, no draft or question.
         let plain_dictation = !translate_enabled
             && voice_intent.kind == crate::voice_intent::VoiceIntentKind::DictateInsert
-            && !selected_text_has_content(selected_text.as_deref());
+            && (plain_replacement || !selected_text_has_content(selected_text.as_deref()));
         let language = language_parts(
             config,
             library_store.as_ref(),
             translate_enabled,
             &target_lang,
             voice_intent.kind == crate::voice_intent::VoiceIntentKind::DictateInsert
-                && !selected_text_has_content(selected_text.as_deref()),
+                && (plain_replacement || !selected_text_has_content(selected_text.as_deref())),
             provider_text,
             detected_language.as_deref(),
         );
@@ -2955,7 +2983,11 @@ impl PipelineHandle {
             language,
             translate_enabled,
             target_lang,
-            selected_text,
+            if plain_replacement {
+                None
+            } else {
+                selected_text
+            },
             &voice_intent,
             hands_free_name,
         );
@@ -3224,46 +3256,10 @@ impl PipelineHandle {
                 }
 
                 if review_selection {
-                    if let (Some(id), Some(source)) =
-                        (session_id, selected_text_for_execution.as_ref())
-                    {
-                        let mut slot = self
-                            .selection_preview
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
-                        if should_finalize_stt_task(
-                            &self.abort_flag,
-                            &self.active_stt_session_id,
-                            id,
-                        ) {
-                            *slot = Some(SelectionPreview {
-                                id,
-                                source: source.clone(),
-                                text: response.polished_text.clone(),
-                                target: req.target_lang.clone(),
-                                guard: app_ctx.target_guard.clone(),
-                                app: app_ctx.profile.app_label.clone(),
-                                tutorial: tutorial_translation_id == Some(id),
-                            });
-                            if tutorial_translation_id == Some(id) {
-                                let _ = self.app_handle.emit_to(
-                                    "main",
-                                    "onboarding:translation_preview_ready",
-                                    id,
-                                );
-                            }
-                            let _ = self.app_handle.emit_to(
-                                "capsule",
-                                "translation:selection_preview",
-                                crate::copy_pill::CopyOffer {
-                                    text: response.polished_text.clone(),
-                                    target_lang: Some(req.target_lang.clone()),
-                                    selection_session: Some(id),
-                                    source_text: Some(source.clone()),
-                                },
-                            );
-                        }
-                    }
+                    stage_review(
+                        &response.polished_text,
+                        translate_enabled.then(|| req.target_lang.clone()),
+                    );
                     return PolishTextOutcome::normal(response.polished_text, elapsed);
                 }
 
@@ -3867,6 +3863,7 @@ impl PipelineHandle {
                 target_lang: run.target_lang.clone(),
                 selection_session: None,
                 source_text: None,
+                selection_applied: None,
             }),
         );
     }
@@ -3889,7 +3886,9 @@ impl PipelineHandle {
             .unwrap_or_else(|e| e.into_inner())
             .take();
         let had_selection = selection.is_some();
-        if let Some(p) = selection.filter(|p| p.tutorial) {
+        if let Some(p) =
+            selection.filter(|p| p.tutorial && p.status != SelectionReviewStatus::Applied)
+        {
             let _ = self
                 .app_handle
                 .emit_to("main", "onboarding:translation_cancelled", p.id);
@@ -3904,35 +3903,125 @@ impl PipelineHandle {
         was_up
     }
 
+    pub(crate) fn dismiss_tutorial_selection(&self) {
+        let mut slot = self
+            .selection_preview
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(preview) = slot.take_if(|p| p.tutorial) {
+            if preview.status != SelectionReviewStatus::Applied {
+                let _ =
+                    self.app_handle
+                        .emit_to("main", "onboarding:translation_cancelled", preview.id);
+            }
+            let _ = self.app_handle.emit(
+                crate::copy_pill::COPY_OFFER_EVENT,
+                Option::<crate::copy_pill::CopyOffer>::None,
+            );
+        }
+    }
+
+    fn stage_selection_preview(&self, preview: SelectionPreview) {
+        let mut slot = self
+            .selection_preview
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if preview.text.trim().is_empty()
+            || !should_finalize_stt_task(&self.abort_flag, &self.active_stt_session_id, preview.id)
+        {
+            return;
+        }
+        let id = preview.id;
+        let tutorial = preview.tutorial;
+        let offer = preview.offer();
+        *slot = Some(preview);
+        if tutorial {
+            let _ = self
+                .app_handle
+                .emit_to("main", "onboarding:translation_preview_ready", id);
+        }
+        let _ = self
+            .app_handle
+            .emit_to("capsule", "translation:selection_preview", offer);
+    }
+
     pub async fn resolve_translation_preview(
         &self,
         id: u64,
         apply: bool,
     ) -> std::result::Result<(), String> {
         let _lock = self.pipeline_lock.lock().await;
-        let preview = {
+        let mut preview = {
             let mut slot = self
                 .selection_preview
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            slot.take_if(|p| p.id == id)
+            slot.take_if(|p| p.id == id && (!apply || p.status == SelectionReviewStatus::Pending))
                 .ok_or("translation_preview_expired")?
         };
-        let _ = self.app_handle.emit(
-            crate::copy_pill::COPY_OFFER_EVENT,
-            Option::<crate::copy_pill::CopyOffer>::None,
-        );
         let result = if apply {
             self.apply_selection_preview(&preview).await
         } else {
             Ok(())
         };
-        if preview.tutorial && (!apply || result.is_err()) {
-            let _ = self
-                .app_handle
-                .emit_to("main", "onboarding:translation_cancelled", id);
+        if apply && result.is_ok() {
+            preview.status = if preview.tutorial {
+                SelectionReviewStatus::AwaitingTutorial
+            } else {
+                SelectionReviewStatus::Applied
+            };
+            self.stage_applied_review(preview);
+        } else {
+            let _ = self.app_handle.emit(
+                crate::copy_pill::COPY_OFFER_EVENT,
+                Option::<crate::copy_pill::CopyOffer>::None,
+            );
+            if preview.tutorial && preview.status != SelectionReviewStatus::Applied {
+                let _ = self
+                    .app_handle
+                    .emit_to("main", "onboarding:translation_cancelled", id);
+            }
         }
         result
+    }
+
+    fn stage_applied_review(&self, preview: SelectionPreview) {
+        let mut slot = self
+            .selection_preview
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if !should_finalize_stt_task(&self.abort_flag, &self.active_stt_session_id, preview.id) {
+            return;
+        }
+        let offer = (preview.status == SelectionReviewStatus::Applied).then(|| preview.offer());
+        *slot = Some(preview);
+        if let Some(offer) = offer {
+            let _ = self
+                .app_handle
+                .emit_to("capsule", "translation:selection_preview", offer);
+        }
+    }
+
+    pub async fn confirm_tutorial_selection_replacement(&self, id: u64, applied: bool) {
+        let _lock = self.pipeline_lock.lock().await;
+        let preview = self
+            .selection_preview
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take_if(|preview| {
+                preview.id == id && preview.status == SelectionReviewStatus::AwaitingTutorial
+            });
+        if let Some(mut preview) = preview {
+            if applied {
+                preview.status = SelectionReviewStatus::Applied;
+                self.stage_applied_review(preview);
+            } else {
+                let _ = self.app_handle.emit(
+                    crate::copy_pill::COPY_OFFER_EVENT,
+                    Option::<crate::copy_pill::CopyOffer>::None,
+                );
+            }
+        }
     }
 
     async fn apply_selection_preview(
@@ -4482,7 +4571,7 @@ mod tests {
     fn selected_text_output_policy_copies_non_destructive_questions() {
         let mut config = config_with_speech_language("zh-Hans");
         let chinese = route_pipeline_voice_intent(
-            crate::voice_intent::VoiceMode::Dictate,
+            crate::voice_intent::VoiceMode::Ask,
             "这段是什么意思",
             Some("selected text"),
             &config,
@@ -4493,7 +4582,7 @@ mod tests {
         );
         config.speech_presets[0].language = "en".to_string();
         let english = route_pipeline_voice_intent(
-            crate::voice_intent::VoiceMode::Dictate,
+            crate::voice_intent::VoiceMode::Ask,
             "summarize this",
             Some("selected text"),
             &config,
@@ -4538,7 +4627,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_voice_router_pipeline_keeps_discussed_commands_nondestructive() {
+    fn highlighted_dictation_keeps_discussed_commands_as_replacement_speech() {
         let config = config_with_speech_language("en");
 
         let ordinary = route_pipeline_voice_intent(
@@ -4560,11 +4649,11 @@ mod tests {
         );
         assert_eq!(
             selected.kind,
-            crate::voice_intent::VoiceIntentKind::AskSelection
+            crate::voice_intent::VoiceIntentKind::DictateInsert
         );
         assert_eq!(
             selected.placement,
-            crate::voice_intent::VoiceOutputPlacement::PopupAnswer
+            crate::voice_intent::VoiceOutputPlacement::ReplaceSelection
         );
     }
 

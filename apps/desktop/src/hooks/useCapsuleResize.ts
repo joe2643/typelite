@@ -244,8 +244,10 @@ export function getCapsuleState(
   copyPill = false,
   typingNudge = false,
   quietFade = false,
+  selectionReview = false,
 ): string {
   if (hasError) return 'error'
+  if (selectionReview && (pipelineState === 'idle' || pipelineState === 'outputting')) return 'copy'
   if (doneFlash && pipelineState === 'idle') return 'done'
   if (quietFade && pipelineState === 'idle') return 'quiet'
   if (copyPill && pipelineState === 'idle') return 'copy'
@@ -449,6 +451,7 @@ export function getSizeForState(
     copyOffer !== null,
     typingNudge,
     quietFade,
+    copyOffer?.selectionSession !== undefined,
   )
   return getPillSize(
     capsuleState,

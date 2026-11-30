@@ -288,6 +288,7 @@ export interface InsertResult {
  */
 export interface CopyOffer {
   selectionSession?: number
+  selectionApplied?: boolean
   sourceText?: string
   text: string
   targetLang: string | null
@@ -445,7 +446,6 @@ export interface AppConfig {
   paste_shortcut: PasteShortcut
   windows_sendinput_newline_mode: WindowsSendInputNewlineMode
   streaming_insert_enabled: boolean
-  selected_text_enabled: boolean
   /** Plan `cursor-context`: Dictate sends the text before the cursor to polish. */
   cursor_context_enabled: boolean
   theme: Theme
@@ -1325,7 +1325,6 @@ const defaultConfig: AppConfig = {
   paste_shortcut: 'ctrlV',
   windows_sendinput_newline_mode: 'enter',
   streaming_insert_enabled: false,
-  selected_text_enabled: false,
   cursor_context_enabled: false,
   theme: 'system',
   auto_start: true,

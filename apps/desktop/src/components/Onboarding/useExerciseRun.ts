@@ -218,18 +218,23 @@ export function useExerciseRun(
           EXERCISE_EVENTS.translationResult,
           (result) => {
             if (result.sessionId !== translationSession || stage.current === 'idle') return
-            if (
-              result.kind === 'translate_selection' &&
-              (!waitingForApply || !latest.current.applySelection?.(result, originalSelection))
-            ) {
-              translationSession = null
-              waitingForApply = false
-              update({
-                stage: 'idle',
-                awaitingTranslationApply: false,
-                error: latest.current.t('translate.selectionChanged'),
-              })
-              return
+            if (result.kind === 'translate_selection') {
+              const applied =
+                waitingForApply && !!latest.current.applySelection?.(result, originalSelection)
+              void invoke('confirm_tutorial_selection_replacement', {
+                id: result.sessionId,
+                applied,
+              }).catch(() => {})
+              if (!applied) {
+                translationSession = null
+                waitingForApply = false
+                update({
+                  stage: 'idle',
+                  awaitingTranslationApply: false,
+                  error: latest.current.t('translate.selectionChanged'),
+                })
+                return
+              }
             }
             translationSession = null
             waitingForApply = false

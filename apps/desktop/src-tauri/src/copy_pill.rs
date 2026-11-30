@@ -25,6 +25,8 @@ pub struct CopyOffer {
     pub selection_session: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection_applied: Option<bool>,
 }
 
 /// A run that may end in the Copy pill (Dictate and Translate; Ask never does). Carries the
@@ -212,6 +214,7 @@ mod tests {
             text: "Hi".to_string(),
             selection_session: None,
             source_text: None,
+            selection_applied: None,
             target_lang: Some("ja".to_string()),
         };
         assert_eq!(

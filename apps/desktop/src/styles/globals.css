@@ -1640,6 +1640,17 @@ body,
     gap: 8px;
     height: 100%;
     padding: 8px 10px 8px 12px;
+    background:
+      radial-gradient(
+        ellipse at top left,
+        color-mix(in srgb, var(--color-aurora-a) 18%, transparent),
+        transparent 65%
+      ),
+      radial-gradient(
+        ellipse at bottom right,
+        color-mix(in srgb, var(--color-aurora-b) 15%, transparent),
+        transparent 65%
+      );
   }
   .pill-translation-comparison {
     display: grid;
