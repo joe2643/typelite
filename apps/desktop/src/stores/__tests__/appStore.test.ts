@@ -29,8 +29,9 @@ describe('appStore', () => {
         expect(active?.base_url).toBe('')
       }
       expect(JSON.stringify(config)).not.toMatch(/api_key/)
-      expect(config.translation.targets).toEqual([])
-      expect(config.translation.active_target).toBe('')
+      expect(config.translation.targets).toEqual(['zh-Hant-HK'])
+      expect(config.translation.active_target).toBe('zh-Hant-HK')
+      expect(config.target_lang).toBe('zh-Hant-HK')
     })
 
     it('updateConfig merges partial config immutably', () => {
@@ -209,7 +210,7 @@ describe('appStore', () => {
     it('keeps ordered translation targets and the legacy target mirror in sync', () => {
       getState().updateConfig({ target_lang: 'fr' })
       expect(getState().config.translation).toEqual({
-        targets: ['fr'],
+        targets: ['zh-Hant-HK', 'fr'],
         active_target: 'fr',
         languages: {},
       })

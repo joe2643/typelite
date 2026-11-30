@@ -1,12 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { invoke } from '@tauri-apps/api/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExercisePage } from '../ExercisePage'
 import { EXERCISES } from '../exercises'
-import type { ExerciseId } from '../exercises'
+import type { ExerciseId, TranslationExerciseResult } from '../exercises'
+import { CANCELLED_AFTER_MS } from '../useExerciseRun'
 import type { ShortcutRole } from '../shortcutConfig'
 import * as tauri from '../../../lib/tauri'
 import { bindingFromHotkey, useAppStore } from '../../../stores/appStore'
 
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../../../lib/tauri', () => ({ resumeHotkey: vi.fn() }))
 
 type Listener = (event: { payload: unknown }) => void
@@ -34,6 +37,17 @@ function emit(name: string, payload: unknown) {
   act(() => {
     for (const listener of listeners.get(name) ?? []) listener({ payload })
   })
+}
+
+function startTranslation(sessionId = 1) {
+  emit('onboarding:translation_started', sessionId)
+}
+
+function finishTranslation(
+  translation: Omit<TranslationExerciseResult, 'sessionId'>,
+  sessionId = 1,
+) {
+  emit('onboarding:translation_result', { sessionId, ...translation })
 }
 
 const sleep = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)))
@@ -245,27 +259,92 @@ describe('Translate exercises', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('早晨，我哋聽日下晝可唔可以見面？')).toBeInTheDocument()
 
-    emit('pipeline:voice_mode', 'translate')
+    startTranslation()
     expect(text(line())).toBe('Listening… press Fn to stop.')
 
-    emit('stt:final', '早晨，我哋聽日下晝可唔可以見面？')
     const result = 'Good morning, can we meet tomorrow afternoon?'
-    emit('pipeline:insert_result', { status: 'inserted', charsInserted: result.length })
+    finishTranslation({
+      kind: 'translate_insert',
+      source: '早晨，我哋聽日下晝可唔可以見面？',
+      text: result,
+      target: 'en',
+    })
     paste(result)
     await waitFor(() => expect(line()).toHaveAttribute('data-view', 'success'))
-    expect(within(resultCard()!).getByText('Translated into English.')).toBeInTheDocument()
+    expect(
+      within(resultCard()!).getByText('Result for English. Check the wording.'),
+    ).toBeInTheDocument()
     expect(text(resultCard())).toContain('早晨，我哋聽日下晝可唔可以見面？→Good morning')
     expect(onPassed).toHaveBeenCalledTimes(1)
   })
 
-  it('reads English for another first language and names the Switch key while listening', async () => {
-    setTargets(['ja', 'en'], 'ja')
-    await renderExercise('speakTranslate')
+  it('uses the active Japanese target after English and names the Switch key while listening', async () => {
+    setTargets(['en', 'ja'], 'ja')
+    const { onPassed } = await renderExercise('speakTranslate')
 
     expect(screen.getByText('Good morning, can we meet tomorrow afternoon?')).toBeInTheDocument()
     expect(screen.getByTestId('legend-switch')).not.toHaveClass('tutorial-legend-off')
-    emit('pipeline:voice_mode', 'translate')
+    startTranslation()
     expect(text(line())).toBe('Listening… press Fn to stop, Shift to switch language.')
+    const translated = '明日の午後に会えますか？'
+    finishTranslation({
+      kind: 'translate_insert',
+      source: 'Can we meet tomorrow afternoon?',
+      text: translated,
+      target: 'ja',
+    })
+    paste(translated)
+    await waitFor(() => expect(line()).toHaveAttribute('data-view', 'success'))
+    expect(
+      within(resultCard()!).getByText('Result for 日本語. Check the wording.'),
+    ).toBeInTheDocument()
+    expect(onPassed).toHaveBeenCalledOnce()
+  })
+
+  it('shows the actual spoken source for the default Cantonese target', async () => {
+    setTargets(['zh-Hant-HK'])
+    const { onPassed } = await renderExercise('speakTranslate')
+    const sample = 'Good morning, can we meet tomorrow afternoon?'
+    expect(screen.getByText(sample)).toBeInTheDocument()
+    const source = 'I will send the file at noon.'
+    const translated = '我晏晝十二點會寄份檔案畀你。'
+
+    startTranslation(2)
+    emit('pipeline:state', 'transcribing')
+    finishTranslation({ kind: 'translate_insert', source, text: translated, target: 'zh-Hant-HK' })
+    paste(translated)
+    expect(line()).toHaveAttribute('data-view', 'writing')
+    expect(onPassed).not.toHaveBeenCalled()
+
+    finishTranslation(
+      { kind: 'translate_insert', source, text: translated, target: 'zh-Hant-HK' },
+      2,
+    )
+    await waitFor(() => expect(line()).toHaveAttribute('data-view', 'success'))
+    expect(resultCard()?.querySelector('del')).toHaveTextContent(source)
+    expect(resultCard()).not.toHaveTextContent(sample)
+    expect(onPassed).toHaveBeenCalledOnce()
+  })
+
+  it('does not complete on a generic paste or show the demo as recognized speech', async () => {
+    const { onPassed } = await renderExercise('speakTranslate')
+    vi.useFakeTimers()
+    try {
+      startTranslation()
+      emit('pipeline:state', 'transcribing')
+      const text = 'Qwen ASR 1.7B HK Cantonese'
+      paste(text)
+      emit('pipeline:insert_result', { status: 'inserted', charsInserted: text.length })
+      emit('pipeline:state', 'idle')
+      await act(() => vi.advanceTimersByTimeAsync(CANCELLED_AFTER_MS))
+      await act(() => vi.runOnlyPendingTimersAsync())
+      expect(line()).toHaveAttribute('data-view', 'miss')
+      expect(line()).toHaveTextContent('Couldn’t confirm the translation.')
+      expect(resultCard()).toBeNull()
+      expect(onPassed).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('dims Switch language when the key is off', async () => {
@@ -280,7 +359,7 @@ describe('Translate exercises', () => {
     expect(text(switchItem)).toBe('— Switch language')
   })
 
-  it('translates a highlighted text block in place', async () => {
+  it('waits for the capsule to apply a selection translation', async () => {
     const { onPassed } = await renderExercise('selectionTranslate')
 
     const block = screen.getByRole('textbox', { name: 'Text to select' }) as HTMLTextAreaElement
@@ -292,22 +371,54 @@ describe('Translate exercises', () => {
     expect(text(line())).toBe('The text above is highlighted for you.')
     expect(screen.getByText('What happens')).toBeInTheDocument()
     expect(
-      screen.getByText('The highlighted text below is replaced by its English translation.'),
+      screen.getByText(
+        'Review the translation, then choose Apply to replace the highlighted text.',
+      ),
     ).toBeInTheDocument()
-    expect(text(instruction())).toBe(
-      'Keep the text highlighted, press Fn + Left Shift, then press Fn + Left Shift again without speaking.',
-    )
-
-    emit('pipeline:voice_mode', 'translate')
+    expect(text(screen.getByTestId('legend-switch'))).toContain('Switch language')
+    startTranslation()
     const result = 'The meeting is at three this afternoon.'
-    emit('pipeline:insert_result', { status: 'inserted', charsInserted: result.length })
-    paste(result)
+    emit('pipeline:state', 'polishing')
+    emit('onboarding:translation_preview_ready', 1)
+    emit('pipeline:state', 'idle')
+    expect(block).toHaveValue('今天下午三点开会')
+    expect(onPassed).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull()
+    expect(line()).toHaveAttribute('hidden')
+    finishTranslation({
+      kind: 'translate_selection',
+      source: '今天下午三点开会',
+      text: result,
+      target: 'en',
+    })
+    expect(block).toHaveValue(result)
     await waitFor(() => expect(line()).toHaveAttribute('data-view', 'success'))
     expect(
-      within(resultCard()!).getByText('Selection translated into English.'),
+      within(resultCard()!).getByText('Result for English. Check the wording.'),
     ).toBeInTheDocument()
     expect(text(resultCard())).toContain('今天下午三点开会→The meeting')
     expect(onPassed).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a changed practice selection untouched when the capsule applies', async () => {
+    const { onPassed } = await renderExercise('selectionTranslate')
+    const block = box()
+    const source = block.value
+    startTranslation()
+    emit('pipeline:state', 'polishing')
+    emit('onboarding:translation_preview_ready', 1)
+    block.setSelectionRange(1, source.length)
+    finishTranslation({
+      kind: 'translate_selection',
+      source,
+      target: 'en',
+      text: 'The meeting starts at three.',
+    })
+    expect(block).toHaveValue(source)
+    expect(line()).toHaveTextContent(
+      'Selection changed or unavailable. Select the text and try again.',
+    )
+    expect(onPassed).not.toHaveBeenCalled()
   })
 
   it('pre-fills English for another first language, and fails an untranslated block', async () => {
@@ -315,10 +426,15 @@ describe('Translate exercises', () => {
     await renderExercise('selectionTranslate')
 
     expect(box()).toHaveValue('The meeting starts at three this afternoon.')
-    emit('pipeline:voice_mode', 'translate')
+    startTranslation()
+    emit('onboarding:translation_preview_ready', 1)
     const same = 'The meeting starts at 3 this afternoon.'
-    emit('pipeline:insert_result', { status: 'inserted', charsInserted: same.length })
-    paste(same)
+    finishTranslation({
+      kind: 'translate_selection',
+      source: 'The meeting starts at three this afternoon.',
+      text: same,
+      target: 'ja',
+    })
     await waitFor(() => expect(line()).toHaveAttribute('data-view', 'miss'))
   })
 })
@@ -378,4 +494,20 @@ describe('Ask exercises', () => {
     })
     await waitFor(() => expect(line()).toHaveAttribute('data-view', 'miss'))
   })
+})
+
+it('tracks only the current capsule review and closes it when the exercise unmounts', async () => {
+  const page = await renderExercise('selectionTranslate')
+  startTranslation(42)
+  emit('pipeline:state', 'polishing')
+  emit('onboarding:translation_preview_ready', 41)
+  expect(line()).not.toHaveAttribute('hidden')
+  emit('onboarding:translation_preview_ready', 42)
+  expect(line()).toHaveAttribute('hidden')
+  expect(page.onPassed).not.toHaveBeenCalled()
+  page.unmount()
+  expect(invoke).toHaveBeenCalledWith('resolve_translation_preview', { id: 42, apply: false })
+  await renderExercise('selectionTranslate')
+  emit('onboarding:translation_preview_ready', 42)
+  expect(line()).not.toHaveAttribute('hidden')
 })

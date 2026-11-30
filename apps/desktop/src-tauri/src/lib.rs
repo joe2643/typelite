@@ -886,6 +886,15 @@ async fn copy_offer_to_clipboard(
 
 /// Plan `copy-when-no-field`: the Copy pill closed (its countdown ran out, or after "Copied").
 #[tauri::command]
+async fn resolve_translation_preview(
+    state: tauri::State<'_, pipeline::PipelineHandle>,
+    id: u64,
+    apply: bool,
+) -> Result<(), String> {
+    state.resolve_translation_preview(id, apply).await
+}
+
+#[tauri::command]
 fn dismiss_copy_offer(state: tauri::State<'_, pipeline::PipelineHandle>) {
     state.dismiss_copy_offer();
 }
@@ -1729,6 +1738,7 @@ pub fn run() {
             abort_recording,
             copy_offer_to_clipboard,
             dismiss_copy_offer,
+            resolve_translation_preview,
             commands::hands_free::get_hands_free_status,
             commands::hands_free::download_hands_free_model,
             commands::hands_free::cancel_hands_free_model_download,

@@ -382,7 +382,7 @@ impl Default for TranslationConfig {
 }
 
 impl TranslationConfig {
-    /// No language at all: what a new install starts with (plan `tutorial-one-page`).
+    /// A translation config whose targets were cleared.
     pub fn empty() -> Self {
         Self {
             targets: Vec::new(),
@@ -500,8 +500,7 @@ impl TranslationConfig {
         }
 
         let legacy = normalize_translation_code(legacy_target);
-        // Plan `tutorial-one-page`: an empty list stays empty (a new install has no language
-        // until the user adds one); only an older config's legacy target fills it.
+        // An explicitly empty list stays empty. Older configs can supply a legacy target.
         if normalized.is_empty() {
             let Some(legacy) = legacy.clone() else {
                 self.targets = Vec::new();
@@ -1267,12 +1266,12 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    /// Config for a first launch with no stored settings. Plan `tutorial-one-page`: no
-    /// translation language until the user adds one (older configs keep theirs).
+    /// Config for a first launch with no stored settings. Existing installs keep their targets.
     pub fn new_install_default() -> Self {
+        let translation = TranslationConfig::from_legacy("zh-Hant-HK");
         Self {
-            target_lang: String::new(),
-            translation: TranslationConfig::empty(),
+            target_lang: translation.active_target.clone(),
+            translation,
             ..Self::default()
         }
     }
@@ -3948,17 +3947,16 @@ mod tests {
     }
 
     #[test]
-    fn new_install_starts_without_a_translation_language() {
+    fn new_install_starts_with_hong_kong_cantonese_as_its_translation_target() {
         let config = AppConfig::new_install_default();
-        assert!(config.translation.targets.is_empty());
-        assert_eq!(config.translation.active_target, "");
-        assert_eq!(config.target_lang, "");
+        assert_eq!(config.translation.targets, ["zh-Hant-HK"]);
+        assert_eq!(config.translation.active_target, "zh-Hant-HK");
+        assert_eq!(config.target_lang, "zh-Hant-HK");
 
-        // Saved and loaded again, it stays empty.
         let round_trip =
             AppConfig::from_stored_value(serde_json::to_value(&config).unwrap()).unwrap();
-        assert!(round_trip.translation.targets.is_empty());
-        assert_eq!(round_trip.target_lang, "");
+        assert_eq!(round_trip.translation, config.translation);
+        assert_eq!(round_trip.target_lang, "zh-Hant-HK");
 
         // An existing config keeps its languages.
         let existing = AppConfig::from_stored_value(serde_json::json!({

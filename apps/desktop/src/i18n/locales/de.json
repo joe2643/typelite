@@ -253,6 +253,7 @@
       "writing": "{{appName}} schreibt…",
       "thinking": "Denkt nach…",
       "miss": "Nicht ganz das, was wir erwartet haben.",
+      "translationUnconfirmed": "Die Übersetzung konnte nicht bestätigt werden.",
       "noSpeech": "Nicht verstanden.",
       "failed": "Das hat nicht funktioniert ({{error}}).",
       "tryAgain": "Erneut versuchen",
@@ -270,14 +271,14 @@
       },
       "speakTranslate": {
         "title": "Sprechen und übersetzen",
-        "success": "Übersetzt in {{language}}."
+        "success": "Ergebnis für {{language}}. Bitte prüfe den Wortlaut."
       },
       "selectionTranslate": {
         "title": "Eine Auswahl übersetzen",
-        "script": "Der markierte Text unten wird durch seine Übersetzung in {{language}} ersetzt.",
+        "script": "Prüfe die Übersetzung und wähle „Anwenden“, um den markierten Text zu ersetzen.",
         "instruction": "Lass den Text markiert, drück {{key}} und dann erneut {{key}}, ohne zu sprechen.",
         "instructionHold": "Lass den Text markiert und halte {{key}} kurz gedrückt, ohne zu sprechen.",
-        "success": "Auswahl übersetzt in {{language}}."
+        "success": "Ergebnis für {{language}}. Bitte prüfe den Wortlaut."
       },
       "question": {
         "title": "Eine Frage stellen",
@@ -818,6 +819,9 @@
     "notConnected": "{{name}} (nicht verbunden)"
   },
   "translate": {
+    "apply": "Anwenden",
+    "original": "Original",
+    "selectionChanged": "Bitte den Text erneut auswählen und nochmals versuchen.",
     "targetsLabel": "Übersetzungssprachen",
     "remove": "Entfernen",
     "pillLanguage": "Übersetzen in {{language}}",

@@ -363,3 +363,17 @@ describe('Capsule flow states', () => {
     expect(shell.style.width).toBe('160px')
   })
 })
+
+it('shows and applies a selection translation in the capsule during onboarding', () => {
+  useAppStore.setState({
+    onboardingCompleted: false,
+    pipelineState: 'idle',
+    copyOffer: { text: 'Bonjour', sourceText: 'Hello', targetLang: 'fr', selectionSession: 42 },
+  })
+  render(<Capsule />)
+  expect(screen.getByText('Hello')).toBeInTheDocument()
+  expect(screen.getByText('Bonjour')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'common.cancel' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'translate.apply' }))
+  expect(invoke).toHaveBeenCalledWith('resolve_translation_preview', { id: 42, apply: true })
+})

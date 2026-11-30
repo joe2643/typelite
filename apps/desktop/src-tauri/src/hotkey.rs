@@ -1331,9 +1331,7 @@ pub fn handle_hotkey_role_event(
                 pipeline.current_state(),
                 pipeline.is_translate_run(),
             ) {
-                tauri::async_runtime::spawn(
-                    commands::translation::cycle_translation_target_from_shortcut(handle.clone()),
-                );
+                commands::translation::cycle_translation_target_from_shortcut(handle.clone());
             }
         }
         HotkeyRole::StopTranslate => {

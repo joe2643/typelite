@@ -1632,6 +1632,45 @@ body,
   .pill-lang-dots i.pill-lang-dot-on {
     background: #fff;
   }
+  .pill-translation-review {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 100%;
+    padding: 8px 10px 8px 12px;
+  }
+  .pill-translation-comparison {
+    display: grid;
+    grid-template-columns: fit-content(88px) minmax(0, 1fr);
+    align-items: start;
+    gap: 4px 8px;
+    flex: 1;
+    min-width: 0;
+    max-height: 100%;
+    overflow: auto;
+    scrollbar-width: thin;
+  }
+  .pill-translation-comparison .pill-lang {
+    justify-self: start;
+    max-width: 88px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pill-translation-text {
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+    line-height: 17px;
+    white-space: pre-wrap;
+    user-select: text;
+  }
+  .pill-translation-original {
+    color: rgba(255, 255, 255, 0.7);
+  }
+
   /* The Copy button; its border is the countdown ring. */
   .pill-copy-button {
     position: relative;
@@ -2000,11 +2039,21 @@ body,
     color: var(--color-text-tertiary);
   }
   .lang-slot-name {
+    cursor: pointer;
+    text-align: start;
     min-width: 0;
     flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .lang-slot-name[aria-pressed='true'] {
+    color: var(--color-accent);
+    font-weight: 600;
+  }
+  .lang-slot-name:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
   }
   .lang-slot-remove {
     display: grid;

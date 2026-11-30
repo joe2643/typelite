@@ -253,6 +253,7 @@
       "writing": "{{appName}} が書いています…",
       "thinking": "考え中…",
       "miss": "期待した結果と少し違います。",
+      "translationUnconfirmed": "翻訳結果を確認できませんでした。",
       "noSpeech": "聞き取れませんでした。",
       "failed": "うまくいきませんでした（{{error}}）。",
       "tryAgain": "もう一度",
@@ -270,14 +271,14 @@
       },
       "speakTranslate": {
         "title": "話して翻訳",
-        "success": "{{language}}に翻訳しました。"
+        "success": "{{language}}の結果です。訳文を確認してください。"
       },
       "selectionTranslate": {
         "title": "選択部分を翻訳",
-        "script": "下の選択したテキストが{{language}}の訳に置き換わります。",
+        "script": "翻訳を確認し、「適用」を選ぶと選択中のテキストが置き換わります。",
         "instruction": "テキストを選択したまま {{key}} を押し、話さずにもう一度 {{key}} を押します。",
         "instructionHold": "テキストを選択したまま、話さずに {{key}} を少し押し続けます。",
-        "success": "選択部分を{{language}}に翻訳しました。"
+        "success": "{{language}}の結果です。訳文を確認してください。"
       },
       "question": {
         "title": "質問する",
@@ -818,6 +819,9 @@
     "notConnected": "{{name}}（未接続）"
   },
   "translate": {
+    "apply": "適用",
+    "original": "原文",
+    "selectionChanged": "選択範囲を確認し、もう一度お試しください。",
     "targetsLabel": "翻訳先の言語",
     "remove": "削除",
     "pillLanguage": "{{language}}に翻訳",

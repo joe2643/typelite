@@ -9,6 +9,7 @@ import {
   useCapsuleResize,
   type CapsuleSize,
 } from '../../hooks/useCapsuleResize'
+import { SelectionTranslation } from '../SelectionTranslation'
 import { dismissCopyOffer, stopAskFlow } from '../../lib/tauri'
 import { CapsulePreparing } from './CapsulePreparing'
 import { CapsuleRecording } from './CapsuleRecording'
@@ -377,7 +378,11 @@ export function Capsule() {
         className={`pill rounded-full pointer-events-auto shrink-0 ${
           capsuleState === 'error' ? 'pill-error' : ''
         } ${capsuleState === 'nudge' ? 'pill-nudge' : ''} ${capsuleState === 'quiet' ? 'pill-quiet' : ''} ${visible ? '' : 'pill-gone'} ${appearing ? 'pill-size-instant' : ''}`}
-        style={{ ...capsuleShellSize, borderRadius: capsuleShellSize.height / 2 }}
+        style={{
+          ...capsuleShellSize,
+          borderRadius:
+            copyOffer?.selectionSession !== undefined ? 16 : capsuleShellSize.height / 2,
+        }}
         data-testid="capsule-shell"
         data-visible={visible}
         onPointerDown={handlePointerDown}
@@ -457,13 +462,21 @@ export function Capsule() {
             )}
             {/* 'quiet' (plan `quiet-no-speech`) shows no content: no text and no icon. */}
             {capsuleState === 'nudge' && <CapsuleNudge active={visible} />}
-            {capsuleState === 'copy' && shown.current.copyOffer && (
-              <CapsuleCopy
-                key={offerKey(shown.current.copyOffer)}
-                offer={shown.current.copyOffer}
-                active={visible}
-              />
-            )}
+            {capsuleState === 'copy' &&
+              shown.current.copyOffer &&
+              (shown.current.copyOffer.selectionSession !== undefined ? (
+                <SelectionTranslation
+                  key={offerKey(shown.current.copyOffer)}
+                  offer={shown.current.copyOffer}
+                  onError={(message) => useAppStore.getState().setPipelineError(message)}
+                />
+              ) : (
+                <CapsuleCopy
+                  key={offerKey(shown.current.copyOffer)}
+                  offer={shown.current.copyOffer}
+                  active={visible}
+                />
+              ))}
           </motion.div>
         </AnimatePresence>
       </div>

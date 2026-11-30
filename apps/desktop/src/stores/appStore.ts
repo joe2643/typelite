@@ -287,6 +287,8 @@ export interface InsertResult {
  * with a Copy button. `targetLang` is the language code of a translation, else null.
  */
 export interface CopyOffer {
+  selectionSession?: number
+  sourceText?: string
   text: string
   targetLang: string | null
 }
@@ -1184,7 +1186,7 @@ export function normalizeTranslationTargets(targets: string[]): string[] {
 
 /**
  * Keeps `translation` and the legacy `target_lang` in step. Plan `tutorial-one-page`: the list may
- * be empty (a new install has no language until the user adds one); the active target is then ''.
+ * be empty after clearing the targets; the active target is then ''.
  */
 function syncTranslationConfig(previous: AppConfig, partial: Partial<AppConfig>): AppConfig {
   const merged = { ...previous, ...partial }
@@ -1297,9 +1299,8 @@ const defaultConfig: AppConfig = {
   active_scene: null,
   family_scene_assignments: [],
   translate_enabled: false,
-  // Plan `tutorial-one-page`: no translation language until the user adds one.
-  target_lang: '',
-  translation: { targets: [], active_target: '', languages: {} },
+  target_lang: 'zh-Hant-HK',
+  translation: { targets: ['zh-Hant-HK'], active_target: 'zh-Hant-HK', languages: {} },
   hotkey: defaultDictationHotkey(),
   ask_hotkey: defaultAskHotkey(),
   hotkey_mode: defaultDictationHotkeyMode(),

@@ -169,6 +169,7 @@ impl PipelineState {
 #[derive(Clone)]
 struct SttTaskControl {
     id: u64,
+    tutorial_translation: bool,
     done: Arc<Notify>,
     abort: Arc<Notify>,
 }
@@ -1118,6 +1119,11 @@ pub struct PipelineHandle {
     preloaded_dictionary: Arc<Mutex<Option<Vec<String>>>>,
     preloaded_correction_rules: Arc<Mutex<Option<Vec<llm::CorrectionRule>>>>,
     preloaded_selected_text: Arc<Mutex<Option<String>>>,
+    #[cfg(target_os = "macos")]
+    selection_anchor: Arc<Mutex<Option<output::focus::SelectionAnchor>>>,
+
+    // Accessibility could not read this highlight before recording. Read it on release.
+    defer_selection_copy: Arc<AtomicBool>,
     preloaded_voice_mode: Arc<Mutex<Option<crate::voice_intent::VoiceMode>>>,
     /// Plan `cursor-context`: the read of the text before the cursor, started when a Dictate
     /// recording starts with "Use text before the cursor" on; taken by its polish.
@@ -1134,13 +1140,26 @@ pub struct PipelineHandle {
     pipeline_lock: Arc<tokio::sync::Mutex<()>>,
     /// Plan `copy-when-no-field`: the result shown in the Copy pill, while the pill is up.
     copy_offer: crate::copy_pill::CopyOfferSlot,
+    selection_preview: Arc<Mutex<Option<SelectionPreview>>>,
     /// Plan `translation-language-presets`: the AI preset the last AI request used, for the
     /// Speed board (a translation can use another preset than AI polish).
     last_ai_preset_id: Arc<Mutex<Option<String>>>,
 }
 
+struct SelectionPreview {
+    id: u64,
+    source: String,
+    text: String,
+    target: String,
+    guard: TargetAppGuard,
+    app: String,
+    tutorial: bool,
+}
+
 struct PolishTextInput<'a> {
+    session_id: Option<u64>,
     raw_text: &'a str,
+    tutorial_translation_id: Option<u64>,
     voice_mode: crate::voice_intent::VoiceMode,
     config: &'a storage::AppConfig,
     app_ctx: &'a RecordingContext,
@@ -1231,6 +1250,7 @@ struct PipelineVoiceExecutionBackend<'a> {
     target_guard: &'a TargetAppGuard,
     config: &'a storage::AppConfig,
     already_copied: bool,
+    inserted: bool,
     popup_fallback_enabled: bool,
     /// Plan `translate-selection-panel`: the Ask caller shows this result in its panel (an Ask
     /// translation of a highlight), so "showing" it here is a no-op that succeeds.
@@ -1270,6 +1290,8 @@ impl crate::voice_intent::executor::VoiceExecutionBackend for PipelineVoiceExecu
             )
             .await
             .map_err(|error| error.to_string())?;
+        self.inserted = result.status == output::InsertStatus::Inserted
+            && result.chars_inserted == text.chars().count();
         // Held for the Copy pill (plan `copy-when-no-field`): the result is handled, nothing else
         // to try.
         if result.status == output::InsertStatus::Inserted
@@ -1414,6 +1436,9 @@ impl PipelineHandle {
             preloaded_dictionary: Arc::new(Mutex::new(None)),
             preloaded_correction_rules: Arc::new(Mutex::new(None)),
             preloaded_selected_text: Arc::new(Mutex::new(None)),
+            #[cfg(target_os = "macos")]
+            selection_anchor: Default::default(),
+            defer_selection_copy: Default::default(),
             preloaded_voice_mode: Arc::new(Mutex::new(None)),
             text_before_cursor: Arc::new(Mutex::new(None)),
             recording_start: Arc::new(Mutex::new(None)),
@@ -1422,6 +1447,7 @@ impl PipelineHandle {
             shared_client,
             pipeline_lock: Arc::new(tokio::sync::Mutex::new(())),
             copy_offer: crate::copy_pill::CopyOfferSlot::default(),
+            selection_preview: Default::default(),
             last_ai_preset_id: Arc::new(Mutex::new(None)),
         }
     }
@@ -1534,6 +1560,7 @@ impl PipelineHandle {
         // Set abort flag so any running stop() exits early
         self.abort_flag.store(true, Ordering::SeqCst);
         self.active_stt_session_id.fetch_add(1, Ordering::SeqCst);
+        self.dismiss_copy_offer();
         self.active_deadline_session_id.store(0, Ordering::SeqCst);
 
         // Stop audio capture (closes channel → STT task terminates naturally)
@@ -1695,6 +1722,40 @@ impl PipelineHandle {
             self.context_detector
                 .snapshot_for_recording_enabled(config_data.context_adaptation_enabled),
         );
+        let mut defer_copy = false;
+        let highlight = if options.force_translate {
+            #[cfg(target_os = "macos")]
+            {
+                *self
+                    .selection_anchor
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) =
+                    tokio::task::block_in_place(output::focus::SelectionAnchor::capture);
+                match tokio::task::block_in_place(output::focus::focused_selected_text) {
+                    output::focus::SelectedText::Text(text) => Some(text),
+                    output::focus::SelectedText::Nothing => None,
+                    output::focus::SelectedText::Unknown => {
+                        defer_copy = true;
+                        None
+                    }
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            if config_data.hotkey_mode == "hold" {
+                defer_copy = true;
+                None
+            } else {
+                tokio::task::block_in_place(crate::selection::capture_selected_text)
+            }
+        } else {
+            None
+        };
+        self.defer_selection_copy
+            .store(defer_copy, Ordering::Release);
+        *self
+            .preloaded_selected_text
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = highlight;
         let dictionary_store = self.app_handle.state::<storage::DictionaryStore>();
         let dict_words = dictionary_store.words().await;
         let correction_rules = dictionary_store
@@ -1975,6 +2036,19 @@ impl PipelineHandle {
             )
         });
         self.set_state(PipelineState::Recording);
+        let tutorial_translation = options.force_translate
+            && self
+                .app_handle
+                .try_state::<crate::shortcut_gate::ShortcutGateState>()
+                .is_some_and(|state| {
+                    matches!(state.get(), crate::shortcut_gate::ShortcutGate::Only(roles)
+                        if roles.contains(&crate::hotkey::HotkeyRole::TranslateSelection))
+                });
+        if tutorial_translation {
+            let _ = self
+                .app_handle
+                .emit_to("main", "onboarding:translation_started", session_id);
+        }
         let _ = self.app_handle.emit("pipeline:voice_mode", voice_mode);
         let _ = self
             .app_handle
@@ -2001,13 +2075,6 @@ impl PipelineHandle {
             }
         });
 
-        // Selected text will be captured in stop() after hotkey is released,
-        // so Ctrl+C simulation won't conflict with held keys.
-        *self
-            .preloaded_selected_text
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = None;
-
         // STT streaming task — provider is already connected
         let app_handle = self.app_handle.clone();
         let accumulated = self.accumulated_text.clone();
@@ -2015,6 +2082,7 @@ impl PipelineHandle {
         let speech_was_qwen3_asr = self.speech_was_qwen3_asr.clone();
         let stt_control = SttTaskControl {
             id: session_id,
+            tutorial_translation,
             done: Arc::new(Notify::new()),
             abort: Arc::new(Notify::new()),
         };
@@ -2281,7 +2349,39 @@ impl PipelineHandle {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .unwrap_or(crate::voice_intent::VoiceMode::Dictate);
-        let selected_text = if crate::selection::should_capture_selection(
+        let selected_text = if run_voice_mode == crate::voice_intent::VoiceMode::Translate {
+            if self.defer_selection_copy.swap(false, Ordering::AcqRel) {
+                let app_matches = self
+                    .preloaded_app_ctx
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .is_some_and(|ctx| {
+                        !ctx.target_guard.is_empty()
+                            && self
+                                .context_detector
+                                .target_still_matches_now(&ctx.target_guard)
+                    });
+                #[cfg(target_os = "macos")]
+                let app_matches = app_matches
+                    && self
+                        .selection_anchor
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_ref()
+                        .is_none_or(|a| a.still_matches());
+                if !app_matches {
+                    self.abort();
+                    anyhow::bail!("The selection target changed during recording");
+                }
+                tokio::task::block_in_place(|| self.capture_selected_text())
+            } else {
+                self.preloaded_selected_text
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+            }
+        } else if crate::selection::should_capture_selection(
             run_voice_mode,
             config_data.selected_text_enabled,
         ) {
@@ -2462,6 +2562,11 @@ impl PipelineHandle {
         let polish_outcome = self
             .polish_text(PolishTextInput {
                 raw_text: &raw_text,
+                session_id: stt_control.as_ref().map(|c| c.id),
+                tutorial_translation_id: stt_control
+                    .as_ref()
+                    .filter(|control| control.tutorial_translation)
+                    .map(|control| control.id),
                 voice_mode,
                 config: &config,
                 app_ctx: &app_ctx,
@@ -2491,7 +2596,7 @@ impl PipelineHandle {
                     upload: upload_probe.snapshot(),
                     transcript_at: Some(transcript_at),
                     ai: config.polish_enabled.then_some(llm_elapsed),
-                    pastes: true,
+                    pastes: !selection_translate,
                     end_at: stop_start + total_elapsed,
                     outcome: polish_outcome
                         .error_code
@@ -2505,6 +2610,7 @@ impl PipelineHandle {
         // Plan `typing-speed-and-nudge`: a pasted result adds to the speaking speed. Only the
         // word count and the recording length are kept; the text is not.
         if !self.abort_flag.load(Ordering::SeqCst)
+            && !selection_translate
             && polish_outcome.error_code.is_none()
             && !final_text.trim().is_empty()
         {
@@ -2645,7 +2751,9 @@ impl PipelineHandle {
     /// Returns (final_text, llm_elapsed_duration).
     async fn polish_text(&self, input: PolishTextInput<'_>) -> PolishTextOutcome {
         let PolishTextInput {
+            session_id,
             raw_text,
+            tutorial_translation_id,
             voice_mode,
             config,
             app_ctx,
@@ -2679,6 +2787,8 @@ impl PipelineHandle {
             .with_error_code("voice_route_failed");
         };
         // Plan `translation-language-presets`: a translation uses its language's AI preset.
+        let review_selection = voice_mode == crate::voice_intent::VoiceMode::Translate
+            && selected_text_has_content(selected_text.as_deref());
         let (translate_enabled, target_lang) =
             request_translation(&voice_intent, provider_text, config);
         let ai_preset = request_ai_preset(config, translate_enabled, &target_lang);
@@ -2752,8 +2862,7 @@ impl PipelineHandle {
         let llm_config = llm::builtin::llm_config(ai_preset, llm_api_key).await;
         let provider = llm::create_provider(Some(self.shared_client.clone()));
 
-        let streaming_strategy = provider_plan
-            .allow_streaming
+        let streaming_strategy = (provider_plan.allow_streaming && !review_selection)
             .then(|| streaming_insert_strategy_for_runtime(config, selected_text.as_deref()))
             .flatten()
             // Plan `copy-when-no-field`: never stream into something that is not a text field; the
@@ -3114,6 +3223,50 @@ impl PipelineHandle {
                     return PolishTextOutcome::normal(raw_text.to_string(), elapsed);
                 }
 
+                if review_selection {
+                    if let (Some(id), Some(source)) =
+                        (session_id, selected_text_for_execution.as_ref())
+                    {
+                        let mut slot = self
+                            .selection_preview
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        if should_finalize_stt_task(
+                            &self.abort_flag,
+                            &self.active_stt_session_id,
+                            id,
+                        ) {
+                            *slot = Some(SelectionPreview {
+                                id,
+                                source: source.clone(),
+                                text: response.polished_text.clone(),
+                                target: req.target_lang.clone(),
+                                guard: app_ctx.target_guard.clone(),
+                                app: app_ctx.profile.app_label.clone(),
+                                tutorial: tutorial_translation_id == Some(id),
+                            });
+                            if tutorial_translation_id == Some(id) {
+                                let _ = self.app_handle.emit_to(
+                                    "main",
+                                    "onboarding:translation_preview_ready",
+                                    id,
+                                );
+                            }
+                            let _ = self.app_handle.emit_to(
+                                "capsule",
+                                "translation:selection_preview",
+                                crate::copy_pill::CopyOffer {
+                                    text: response.polished_text.clone(),
+                                    target_lang: Some(req.target_lang.clone()),
+                                    selection_session: Some(id),
+                                    source_text: Some(source.clone()),
+                                },
+                            );
+                        }
+                    }
+                    return PolishTextOutcome::normal(response.polished_text, elapsed);
+                }
+
                 let selected_text_available = if voice_intent.placement
                     == crate::voice_intent::VoiceOutputPlacement::ReplaceSelection
                 {
@@ -3134,6 +3287,7 @@ impl PipelineHandle {
                     target_guard: &app_ctx.target_guard,
                     config,
                     already_copied: false,
+                    inserted: false,
                     popup_fallback_enabled,
                     answer_shown_by_caller: !popup_fallback_enabled
                         && voice_intent.placement
@@ -3153,6 +3307,46 @@ impl PipelineHandle {
                 )
                 .await;
                 let _ = self.app_handle.emit("pipeline:voice_execution", &execution);
+
+                // Only the tutorial needs the actual source and inserted result in its webview.
+                // Normal translation and the Copy pill keep their existing event contracts.
+                if let Some(id) = tutorial_translation_id.filter(|id| {
+                    backend.inserted
+                        && req.translate_enabled
+                        && app_ctx
+                            .target_guard
+                            .process_id
+                            .is_none_or(|pid| pid == std::process::id())
+                        && execution.status
+                            == crate::voice_intent::executor::VoiceExecutionStatus::Completed
+                        && should_finalize_stt_task(
+                            &self.abort_flag,
+                            &self.active_stt_session_id,
+                            *id,
+                        )
+                }) {
+                    use crate::voice_intent::VoiceIntentKind;
+                    let source = match voice_intent.kind {
+                        VoiceIntentKind::TranslateInsert => Some(raw_text),
+                        VoiceIntentKind::TranslateSelection => {
+                            selected_text_for_execution.as_deref()
+                        }
+                        _ => None,
+                    };
+                    if let Some(source) = source {
+                        let _ = self.app_handle.emit_to(
+                            "main",
+                            "onboarding:translation_result",
+                            serde_json::json!({
+                                "sessionId": id,
+                                "kind": voice_intent.kind,
+                                "source": source,
+                                "text": response.polished_text,
+                                "target": req.target_lang,
+                            }),
+                        );
+                    }
+                }
 
                 let (output_status, output_error) = match execution.status {
                     crate::voice_intent::executor::VoiceExecutionStatus::Completed => (None, None),
@@ -3326,6 +3520,8 @@ impl PipelineHandle {
         let outcome = self
             .polish_text(PolishTextInput {
                 raw_text: utterance,
+                session_id: None,
+                tutorial_translation_id: None,
                 voice_mode: crate::voice_intent::VoiceMode::Ask,
                 config,
                 app_ctx,
@@ -3393,6 +3589,8 @@ impl PipelineHandle {
         let outcome = self
             .polish_text(PolishTextInput {
                 raw_text: text,
+                session_id: None,
+                tutorial_translation_id: None,
                 voice_mode: crate::voice_intent::VoiceMode::Dictate,
                 config,
                 app_ctx,
@@ -3667,6 +3865,8 @@ impl PipelineHandle {
             Some(crate::copy_pill::CopyOffer {
                 text: text.to_string(),
                 target_lang: run.target_lang.clone(),
+                selection_session: None,
+                source_text: None,
             }),
         );
     }
@@ -3674,11 +3874,27 @@ impl PipelineHandle {
     /// True while the Copy pill offers a result.
     pub fn has_copy_offer(&self) -> bool {
         self.copy_offer.is_up()
+            || self
+                .selection_preview
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
     }
 
     /// Closes the Copy pill (Escape, the countdown, or a new run). Returns true when it was up.
     pub fn dismiss_copy_offer(&self) -> bool {
-        let was_up = self.copy_offer.clear();
+        let selection = self
+            .selection_preview
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let had_selection = selection.is_some();
+        if let Some(p) = selection.filter(|p| p.tutorial) {
+            let _ = self
+                .app_handle
+                .emit_to("main", "onboarding:translation_cancelled", p.id);
+        }
+        let was_up = self.copy_offer.clear() || had_selection;
         if was_up {
             let _ = self.app_handle.emit(
                 crate::copy_pill::COPY_OFFER_EVENT,
@@ -3686,6 +3902,101 @@ impl PipelineHandle {
             );
         }
         was_up
+    }
+
+    pub async fn resolve_translation_preview(
+        &self,
+        id: u64,
+        apply: bool,
+    ) -> std::result::Result<(), String> {
+        let _lock = self.pipeline_lock.lock().await;
+        let preview = {
+            let mut slot = self
+                .selection_preview
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            slot.take_if(|p| p.id == id)
+                .ok_or("translation_preview_expired")?
+        };
+        let _ = self.app_handle.emit(
+            crate::copy_pill::COPY_OFFER_EVENT,
+            Option::<crate::copy_pill::CopyOffer>::None,
+        );
+        let result = if apply {
+            self.apply_selection_preview(&preview).await
+        } else {
+            Ok(())
+        };
+        if preview.tutorial && (!apply || result.is_err()) {
+            let _ = self
+                .app_handle
+                .emit_to("main", "onboarding:translation_cancelled", id);
+        }
+        result
+    }
+
+    async fn apply_selection_preview(
+        &self,
+        preview: &SelectionPreview,
+    ) -> std::result::Result<(), String> {
+        let id = preview.id;
+        if preview.tutorial {
+            if !should_finalize_stt_task(&self.abort_flag, &self.active_stt_session_id, id) {
+                return Err("translation_preview_expired".into());
+            }
+            // The practice field belongs to our own webview. It checks the recorded
+            // selection and applies the text directly, even if the capsule has focus.
+            return self
+                .app_handle
+                .emit_to(
+                    "main",
+                    "onboarding:translation_result",
+                    serde_json::json!({
+                        "sessionId": id,
+                        "source": preview.source,
+                        "text": preview.text,
+                        "target": preview.target,
+                        "kind": "translate_selection"
+                    }),
+                )
+                .map_err(|error| error.to_string());
+        }
+        let config = self.load_config().await;
+        let valid = || {
+            should_finalize_stt_task(&self.abort_flag, &self.active_stt_session_id, id)
+                && !preview.guard.is_empty()
+                && self
+                    .context_detector
+                    .target_still_matches_now(&preview.guard)
+        };
+        #[cfg(target_os = "macos")]
+        if !self
+            .selection_anchor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|a| a.still_matches())
+        {
+            return Err("translation_selection_changed".into());
+        }
+        if !valid()
+            || tokio::task::block_in_place(crate::selection::capture_selected_text).as_deref()
+                != Some(preview.source.as_str())
+            || !valid()
+        {
+            return Err("translation_selection_changed".into());
+        }
+        let result = self
+            .output_text(&preview.text, &preview.app, &preview.guard, &config, None)
+            .await;
+        self.set_state(PipelineState::Idle);
+        let result = result.map_err(|e| e.to_string())?;
+        if result.status != output::InsertStatus::Inserted
+            || result.chars_inserted != preview.text.chars().count()
+        {
+            return Err("translation_apply_failed".into());
+        }
+        Ok(())
     }
 
     /// The Copy button: puts the held result on the clipboard and leaves it there (the user
@@ -4532,6 +4843,37 @@ mod tests {
             Some("Selected paragraph"),
             config,
         )
+    }
+
+    #[test]
+    fn first_run_and_newly_active_targets_are_dispatched_for_both_translation_modes() {
+        use crate::voice_intent::{VoiceIntentKind, VoiceMode};
+
+        let mut config = apply_pipeline_start_options(
+            storage::AppConfig::new_install_default(),
+            PipelineStartOptions {
+                force_translate: true,
+            },
+        );
+        config.translation.targets.push("ja".to_string());
+        for target in ["zh-Hant-HK", "ja"] {
+            config.translation.active_target = target.to_string();
+            let spoken = "Can we meet tomorrow afternoon?";
+            let selection = crate::voice_intent::language::SELECTION_TRANSLATE_INSTRUCTION;
+            let spoken_intent =
+                route_pipeline_voice_intent(VoiceMode::Translate, spoken, None, &config);
+            let selection_intent = translate_selection_intent(selection, &config);
+            assert_eq!(spoken_intent.kind, VoiceIntentKind::TranslateInsert);
+            assert_eq!(selection_intent.kind, VoiceIntentKind::TranslateSelection);
+            assert_eq!(
+                request_translation(&spoken_intent, spoken, &config),
+                (true, target.to_string())
+            );
+            assert_eq!(
+                request_translation(&selection_intent, selection, &config),
+                (true, target.to_string())
+            );
+        }
     }
 
     #[test]

@@ -29,8 +29,8 @@ function input(overrides: Partial<CheckInput>): CheckInput {
 }
 
 /** A speak exercise whose run pasted `text` into an empty box. */
-function pasted(id: ExerciseId, text: string, said = '', target = 'en') {
-  return checkExercise(id, input({ boxText: text, said, target }))
+function pasted(id: ExerciseId, text: string) {
+  return checkExercise(id, input({ boxText: text }))
 }
 
 describe('insertedText', () => {
@@ -149,63 +149,78 @@ describe('Dictate checks', () => {
 })
 
 describe('Translate checks', () => {
-  it('speak and translate passes when the translation differs from the transcript', () => {
-    expect(
-      pasted('speakTranslate', '早上好，我们明天下午可以见面吗？', 'Good morning', 'zh-Hans'),
-    ).toBe(true)
-    expect(
-      pasted(
-        'speakTranslate',
-        'Good morning, can we meet tomorrow afternoon?',
-        'good morning can we meet tomorrow afternoon',
-        'zh-Hans',
-      ),
-    ).toBe(false)
-    expect(pasted('speakTranslate', '', 'Good morning', 'zh-Hans')).toBe(false)
+  const spoke = (
+    source: string,
+    text: string,
+    target: string,
+    overrides: Partial<CheckInput> = {},
+  ) =>
+    checkExercise(
+      'speakTranslate',
+      input({
+        boxText: text,
+        target,
+        selection: [0, 0],
+        translation: { sessionId: 1, kind: 'translate_insert', source, text, target },
+        ...overrides,
+      }),
+    )
+
+  it('accepts a completed insertion for Cantonese, Japanese or English', () => {
+    expect(spoke('Good morning', '早晨', 'zh-Hant-HK')).toBe(true)
+    expect(spoke('Good morning', 'おはようございます', 'ja')).toBe(true)
+    expect(spoke(SPEAK_TRANSLATE_LINE.yue, SPEAK_TRANSLATE_LINE.en, 'en')).toBe(true)
   })
 
-  it('speak and translate accepts an unchanged line already in the target language', () => {
-    expect(
-      pasted(
-        'speakTranslate',
-        'Good morning, can we meet tomorrow afternoon?',
-        'Good morning, can we meet tomorrow afternoon?',
-        'en',
-      ),
-    ).toBe(true)
+  it('rejects a generic paste, a different textbox value or a different requested language', () => {
+    expect(pasted('speakTranslate', '早晨')).toBe(false)
+    expect(spoke('Good morning', '早晨', 'zh-Hant-HK', { boxText: '早' })).toBe(false)
+    expect(spoke('Good morning', '早晨', 'zh-Hant-HK', { target: 'ja' })).toBe(false)
   })
 
-  it('highlight and translate needs the box changed and in the target script', () => {
-    const zhPrefill = SELECTION_TRANSLATE_PREFILL.zh
-    const check = (boxText: string, target: string, prefill: string = zhPrefill) =>
-      checkExercise('selectionTranslate', input({ before: prefill, boxText, prefill, target }))
-
-    expect(check('The meeting is at 3 pm today.', 'en')).toBe(true)
-    expect(check(zhPrefill, 'en')).toBe(false)
-    expect(check('今天下午三點開會', 'en')).toBe(false)
-    const enPrefill = SELECTION_TRANSLATE_PREFILL.en
-    expect(check('会议今天下午三点开始。', 'zh-Hans', enPrefill)).toBe(true)
-    expect(check('会議は今日の午後三時に始まります。', 'ja', enPrefill)).toBe(true)
-    expect(check('会议今天下午三点开始。', 'ja', enPrefill)).toBe(false)
-    expect(check('회의는 오늘 오후 3시에 시작합니다.', 'ko', enPrefill)).toBe(true)
-    expect(check(enPrefill, 'fr', enPrefill)).toBe(false)
-    expect(check('La réunion commence à trois heures cet après-midi.', 'fr', enPrefill)).toBe(true)
+  it('rejects empty, unchanged, wrong-script and model-label results', () => {
+    expect(spoke('Good morning', '', 'zh-Hant-HK')).toBe(false)
+    expect(spoke('', '早晨', 'zh-Hant-HK')).toBe(false)
+    expect(spoke('Good morning', 'Good morning!', 'en')).toBe(false)
+    expect(spoke('Good morning', 'Hello', 'zh-Hant-HK')).toBe(false)
+    expect(spoke(SPEAK_TRANSLATE_LINE.yue, 'Qwen ASR 1.7B HK Cantonese', 'en')).toBe(false)
   })
 
-  it('reads a line in another language than the first target (plan tutorial-one-page)', () => {
+  it('checks the real selected substring and its replacement in context', () => {
+    const prefix = 'Meeting: '
+    const source = SELECTION_TRANSLATE_PREFILL.en
+    const text = '会議は今日の午後三時に始まります。'
+    const suffix = ' (room 5)'
+    const translation = {
+      sessionId: 1,
+      kind: 'translate_selection' as const,
+      source,
+      text,
+      target: 'ja',
+    }
+    const check = (overrides: Partial<CheckInput> = {}) =>
+      checkExercise(
+        'selectionTranslate',
+        input({
+          before: prefix + source + suffix,
+          boxText: prefix + text + suffix,
+          selection: [prefix.length, prefix.length + source.length],
+          target: 'ja',
+          translation,
+          ...overrides,
+        }),
+      )
+    expect(check()).toBe(true)
+    expect(check({ boxText: text })).toBe(false)
+    expect(check({ translation: { ...translation, source: 'Some other selection' } })).toBe(false)
+    expect(check({ translation: { ...translation, kind: 'translate_insert' } })).toBe(false)
+  })
+
+  it('reads a line in another language than the active target', () => {
     expect(speakTranslateLine('en')).toBe(SPEAK_TRANSLATE_LINE.yue)
     expect(speakTranslateLine('zh-Hant-HK')).toBe(SPEAK_TRANSLATE_LINE.en)
     expect(speakTranslateLine('ja')).toBe(SPEAK_TRANSLATE_LINE.en)
     expect(speakTranslateLine('')).toBe(SPEAK_TRANSLATE_LINE.en)
-    // The check passes for a Cantonese line translated into English.
-    expect(
-      pasted(
-        'speakTranslate',
-        'Good morning, can we meet tomorrow afternoon?',
-        SPEAK_TRANSLATE_LINE.yue,
-        'en',
-      ),
-    ).toBe(true)
   })
 
   it('pre-fills a sentence in another language than the target', () => {
