@@ -1,3 +1,4 @@
+use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 
 use crate::{pipeline::PipelineHandle, storage};
@@ -5,6 +6,20 @@ use crate::{pipeline::PipelineHandle, storage};
 /// Serialises target switches (chip clicks and shortcut presses), so quick repeated presses
 /// save their targets in the same order as they switched the running recording.
 static TARGET_SWITCH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+// Only the latest target selection should be published if several switches race the disk.
+static TARGET_REVISION: Mutex<u64> = Mutex::new(0);
+
+fn reserve_target<T>(change: impl FnOnce() -> Result<T, String>) -> Result<(T, u64), String> {
+    let mut revision = TARGET_REVISION.lock().unwrap_or_else(|e| e.into_inner());
+    let result = change()?;
+    *revision += 1;
+    Ok((result, *revision))
+}
+
+fn current_revision() -> u64 {
+    *TARGET_REVISION.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Plan `translation-language-presets`: the built-in translation instructions of every
 /// supported language, by code, for the Settings sheet (prefill and "Reset to default").
@@ -31,7 +46,8 @@ pub async fn set_active_translation_target(
         return Err("translation_target_not_configured".to_string());
     }
 
-    let previous_operation_target = pipeline.switch_active_translation_target(code.clone())?;
+    let (previous_operation_target, revision) =
+        reserve_target(|| pipeline.switch_active_translation_target(code.clone()))?;
     persist_active_target(
         &app,
         &pipeline,
@@ -39,6 +55,7 @@ pub async fn set_active_translation_target(
         config,
         code,
         previous_operation_target,
+        revision,
     )
     .await
 }
@@ -52,13 +69,22 @@ pub async fn cycle_translation_target(
     pipeline: tauri::State<'_, PipelineHandle>,
     config_manager: tauri::State<'_, storage::ConfigManager>,
 ) -> Result<storage::TranslationConfig, String> {
-    let _guard = TARGET_SWITCH_LOCK.lock().await;
-    let config = config_manager
-        .load()
-        .await
-        .map_err(|error| error.to_string())?;
+    let (change, revision) = reserve_target(|| pipeline.cycle_active_translation_target())?;
+    save_cycle(&app, &pipeline, &config_manager, change, revision).await
+}
 
-    let (previous_operation_target, code) = pipeline.cycle_active_translation_target()?;
+async fn save_cycle(
+    app: &tauri::AppHandle,
+    pipeline: &PipelineHandle,
+    config_manager: &storage::ConfigManager,
+    (previous_operation_target, code): (String, String),
+    revision: u64,
+) -> Result<storage::TranslationConfig, String> {
+    let _guard = TARGET_SWITCH_LOCK.lock().await;
+    let config = config_manager.load().await.map_err(|e| e.to_string())?;
+    if revision != current_revision() {
+        return Ok(config.translation);
+    }
     if code == previous_operation_target {
         return Ok(config.translation);
     }
@@ -73,23 +99,40 @@ pub async fn cycle_translation_target(
         code
     );
     persist_active_target(
-        &app,
-        &pipeline,
-        &config_manager,
+        app,
+        pipeline,
+        config_manager,
         config,
         code,
         previous_operation_target,
+        revision,
     )
     .await
 }
 
 /// Runs [`cycle_translation_target`] from the hotkey handler, which has only an app handle.
-pub async fn cycle_translation_target_from_shortcut(app: tauri::AppHandle) {
-    let pipeline = app.state::<PipelineHandle>();
-    let config_manager = app.state::<storage::ConfigManager>();
-    if let Err(error) = cycle_translation_target(app.clone(), pipeline, config_manager).await {
-        tracing::warn!("Could not switch translation target: {}", error);
-    }
+pub fn cycle_translation_target_from_shortcut(app: tauri::AppHandle) {
+    // Reserve the target on this key edge, before the following stop freezes the run.
+    // Disk I/O and window updates stay off the keyboard thread.
+    let Ok((change, revision)) = reserve_target(|| {
+        app.state::<PipelineHandle>()
+            .cycle_active_translation_target()
+    }) else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = save_cycle(
+            &app,
+            &app.state::<PipelineHandle>(),
+            &app.state::<storage::ConfigManager>(),
+            change,
+            revision,
+        )
+        .await
+        {
+            tracing::warn!("Could not save switched translation target: {}", error);
+        }
+    });
 }
 
 /// Saves `code` as the active target and emits `translation:target-changed` and
@@ -101,16 +144,22 @@ async fn persist_active_target(
     mut config: storage::AppConfig,
     code: String,
     previous_operation_target: String,
+    revision: u64,
 ) -> Result<storage::TranslationConfig, String> {
     let previous_config = config.clone();
     config.translation.active_target = code.clone();
     config.target_lang = code.clone();
     if let Err(error) = config_manager.save(&config).await {
-        let _ = pipeline.switch_active_translation_target(previous_operation_target);
+        if revision == current_revision() {
+            let _ = pipeline.switch_active_translation_target(previous_operation_target);
+        }
         let _ = config_manager.save(&previous_config).await;
         return Err(error.to_string());
     }
 
+    if revision != current_revision() {
+        return Ok(config.translation);
+    }
     let _ = app.emit("translation:target-changed", &code);
     let _ = app.emit(
         "config:patch",
