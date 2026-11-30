@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { invoke } from '@tauri-apps/api/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExercisePage } from '../ExercisePage'
 import { EXERCISES } from '../exercises'
@@ -8,6 +9,7 @@ import type { ShortcutRole } from '../shortcutConfig'
 import * as tauri from '../../../lib/tauri'
 import { bindingFromHotkey, useAppStore } from '../../../stores/appStore'
 
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../../../lib/tauri', () => ({ resumeHotkey: vi.fn() }))
 
 type Listener = (event: { payload: unknown }) => void
@@ -368,15 +370,16 @@ describe('Translate exercises', () => {
     expect(block.selectionEnd).toBe('今天下午三点开会'.length)
     expect(text(line())).toBe('The text above is highlighted for you.')
     expect(screen.getByText('What happens')).toBeInTheDocument()
-    expect(
-      screen.getByText('The highlighted text below is replaced by its English translation.'),
-    ).toBeInTheDocument()
-    expect(text(instruction())).toBe(
-      'Keep the text highlighted, press Fn + Left Shift, then press Fn + Left Shift again without speaking.',
-    )
-
+    expect(screen.getByText('Review the translation, then choose Apply to replace the highlighted text.')).toBeInTheDocument()
+    expect(text(screen.getByTestId('legend-switch'))).toContain('Switch language')
     startTranslation()
     const result = 'The meeting is at three this afternoon.'
+    emit('pipeline:state', 'polishing')
+    emit('translation:selection_preview', { selectionSession: 1, targetLang: 'en', text: result })
+    expect(block).toHaveValue('今天下午三点开会')
+    expect(onPassed).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    expect(invoke).toHaveBeenCalledWith('resolve_translation_preview', { id: 1, apply: true })
     finishTranslation({
       kind: 'translate_selection',
       source: '今天下午三点开会',
