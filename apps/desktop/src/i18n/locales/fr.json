@@ -213,6 +213,8 @@
       "next": "Ensuite : {{count}} petits exercices pour essayer."
     },
     "translate": {
+      "expandPreview": "Agrandir l’aperçu",
+      "collapsePreview": "Réduire l’aperçu",
       "languagesLabel": "Traduire en",
       "count": "{{count}} sur {{max}}",
       "add": "+ Ajouter",

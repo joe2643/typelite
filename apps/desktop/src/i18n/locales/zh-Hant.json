@@ -213,6 +213,8 @@
       "next": "接下來：{{count}} 個簡短的練習。"
     },
     "translate": {
+      "expandPreview": "展開預覽",
+      "collapsePreview": "收合預覽",
       "languagesLabel": "翻譯成",
       "count": "{{count}}/{{max}}",
       "add": "+ 新增",

@@ -213,6 +213,8 @@
       "next": "次へ：{{count}} つの短い練習で試します。"
     },
     "translate": {
+      "expandPreview": "プレビューを拡大",
+      "collapsePreview": "プレビューを縮小",
       "languagesLabel": "翻訳先",
       "count": "{{count}} / {{max}}",
       "add": "+ 追加",

@@ -378,11 +378,11 @@ it('shows and applies a selection translation in the capsule during onboarding',
   expect(invoke).toHaveBeenCalledWith('resolve_translation_preview', { id: 42, apply: true })
 })
 
-it('keeps both replacement rows visible while applying and after success', () => {
+it('keeps the source and replacement visible while applying and after success', () => {
   const offer = { text: 'New text', sourceText: 'Old text', targetLang: null, selectionSession: 42 }
   useAppStore.setState({ pipelineState: 'idle', copyOffer: offer })
   render(<Capsule />)
-  expect(screen.getByText('translate.replacement')).toBeInTheDocument()
+  expect(screen.getByRole('region', { name: 'translate.replacement' })).toBeInTheDocument()
   act(() => useAppStore.setState({ pipelineState: 'outputting' }))
   expect(screen.getByText('Old text')).toBeInTheDocument()
   act(() =>
@@ -394,6 +394,30 @@ it('keeps both replacement rows visible while applying and after success', () =>
   expect(screen.getByText('New text')).toBeInTheDocument()
   expect(screen.getByRole('status')).toHaveTextContent('capsule.replaced')
   expect(screen.queryByRole('button', { name: 'translate.apply' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'ask.close' }))
+  fireEvent.click(screen.getByRole('button', { name: 'common.close' }))
   expect(invoke).toHaveBeenCalledWith('resolve_translation_preview', { id: 42, apply: false })
+})
+
+it('expands a long replacement, preserves expansion after Apply, and resets for the next result', () => {
+  const textHeight = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(114)
+  try {
+    const offer = { text: 'Long replacement', targetLang: null, selectionSession: 42 }
+    useAppStore.setState({ pipelineState: 'idle', copyOffer: offer })
+    render(<Capsule />)
+    const expand = screen.getByRole('button', { name: 'translate.expandPreview' })
+    expect(expand).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(expand)
+    expect(screen.getByRole('button', { name: 'translate.collapsePreview' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+    act(() => useAppStore.setState({ copyOffer: { ...offer, selectionApplied: true } }))
+    expect(screen.getByRole('button', { name: 'translate.collapsePreview' })).toBeInTheDocument()
+    textHeight.mockReturnValue(19)
+    act(() => useAppStore.setState({ copyOffer: { ...offer, selectionSession: 43 } }))
+    expect(screen.queryByRole('button', { name: 'translate.collapsePreview' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'translate.expandPreview' })).toBeNull()
+  } finally {
+    textHeight.mockRestore()
+  }
 })

@@ -217,7 +217,20 @@ export function Capsule() {
   const hasError = pipelineError !== null
   const doneFlash = useDoneFlash(pipelineState, hasError)
   useQuietFadeTimer(quietFade)
-  useCapsuleResize(doneFlash, rootRef)
+  const session = copyOffer?.selectionSession
+  const [review, setReview] = useState({ session, expanded: false, textHeight: 0 })
+  if (review.session !== session) {
+    setReview({ session, expanded: false, textHeight: 0 })
+  }
+  const layoutSize = useCapsuleResize(doneFlash, rootRef, review)
+  const measureReview = useCallback((textHeight: number) => {
+    setReview((current) =>
+      current.textHeight === textHeight ? current : { ...current, textHeight },
+    )
+  }, [])
+  const toggleReview = useCallback(() => {
+    setReview((current) => ({ ...current, expanded: !current.expanded }))
+  }, [])
   const askSearching = useAppStore((s) => s.askSearched)
   const askSearchingNow = useAppStore((s) => s.askStage === 'searching')
 
@@ -231,14 +244,17 @@ export function Capsule() {
     copyOffer?.selectionSession !== undefined,
   )
   // Ask's thinking state while it searches the web has the wider pill, as the window does.
-  const liveSize = getPillSize(
-    liveState === 'ask_thinking' && askSearching ? 'ask_searching' : liveState,
-    activeVoiceMode,
-    errorHasAction,
-    translatePill,
-    copyOffer,
-    askSelectionPreview !== null,
-  )
+  const liveSize =
+    liveState === 'copy' && session !== undefined
+      ? layoutSize
+      : getPillSize(
+          liveState === 'ask_thinking' && askSearching ? 'ask_searching' : liveState,
+          activeVoiceMode,
+          errorHasAction,
+          translatePill,
+          copyOffer,
+          askSelectionPreview !== null,
+        )
   // Plan `ask-panel-above-pill`: an Ask edit that replaced the highlight flashes "Replaced".
   const replacedSelection = askSelectionPreview !== null && lastInsertStatus === 'inserted'
   const visible = getCapsuleVisibility({
@@ -384,7 +400,9 @@ export function Capsule() {
         style={{
           ...capsuleShellSize,
           borderRadius:
-            copyOffer?.selectionSession !== undefined ? 16 : capsuleShellSize.height / 2,
+            capsuleState === 'copy' && shown.current.copyOffer?.selectionSession !== undefined
+              ? 16
+              : capsuleShellSize.height / 2,
         }}
         data-testid="capsule-shell"
         data-visible={visible}
@@ -469,8 +487,11 @@ export function Capsule() {
               shown.current.copyOffer &&
               (shown.current.copyOffer.selectionSession !== undefined ? (
                 <SelectionTranslation
-                  key={offerKey(shown.current.copyOffer)}
+                  key={shown.current.copyOffer.selectionSession}
                   offer={shown.current.copyOffer}
+                  expanded={review.expanded}
+                  onToggleExpanded={toggleReview}
+                  onMeasure={measureReview}
                   onError={(message) => useAppStore.getState().setPipelineError(message)}
                 />
               ) : (

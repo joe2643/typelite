@@ -213,6 +213,8 @@
       "next": "接下来：{{count}} 个简短的练习。"
     },
     "translate": {
+      "expandPreview": "展开预览",
+      "collapsePreview": "收起预览",
       "languagesLabel": "翻译成",
       "count": "{{count}}/{{max}}",
       "add": "+ 添加",
