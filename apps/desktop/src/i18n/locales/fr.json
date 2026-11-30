@@ -275,7 +275,7 @@
       },
       "selectionTranslate": {
         "title": "Traduire une sélection",
-        "script": "Le texte surligné ci-dessous est remplacé par sa traduction en {{language}}.",
+        "script": "Vérifiez la traduction, puis choisissez « Appliquer » pour remplacer le texte sélectionné.",
         "instruction": "Gardez le texte surligné, appuyez sur {{key}}, puis appuyez à nouveau sur {{key}} sans parler.",
         "instructionHold": "Gardez le texte surligné, puis maintenez {{key}} un instant sans parler.",
         "success": "Résultat pour {{language}}. Vérifiez le texte."

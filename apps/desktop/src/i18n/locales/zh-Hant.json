@@ -275,7 +275,7 @@
       },
       "selectionTranslate": {
         "title": "翻譯選中的文字",
-        "script": "下面選中的文字會被替換成{{language}}譯文。",
+        "script": "檢查譯文，按「套用」先會取代選取嘅文字。",
         "instruction": "保持文字選中，按 {{key}}，不要說話，再按一次 {{key}}。",
         "instructionHold": "保持文字選中，按住 {{key}} 一會兒，不要說話，然後鬆開。",
         "success": "{{language}} 的結果。請確認譯文。"

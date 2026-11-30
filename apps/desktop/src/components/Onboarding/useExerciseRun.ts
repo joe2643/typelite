@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useTranslation } from 'react-i18next'
-import type { InsertResult, PipelineState, VoiceMode } from '../../stores/appStore'
+import type { CopyOffer, InsertResult, PipelineState, VoiceMode } from '../../stores/appStore'
 import type { AskDictationResult } from '../../lib/tauri'
 import { capsuleErrorKeyFromPayload } from '../../lib/capsuleError'
 import type { PipelineErrorPayload } from '../../lib/capsuleError'
@@ -38,6 +39,7 @@ export interface ExerciseRun {
   /** Box text when the current run started. */
   before: string
   selection: readonly [number, number]
+  selectionOffer: CopyOffer | null
   translation: TranslationExerciseResult | null
   /** The Ask answer of the current run. */
   answer: string | null
@@ -54,6 +56,7 @@ export interface ExerciseRun {
 
 const IDLE_RUN = {
   stage: 'idle' as RunStage,
+  selectionOffer: null,
   translation: null,
   said: '',
   answer: null,
@@ -165,23 +168,27 @@ export function useExerciseRun(
       add<string>(EXERCISE_EVENTS.askError, (message) => update({ stage: 'idle', error: message }))
     } else {
       if (mode === 'translate') {
-        add<{ selectionSession?: number } | null>(
+        add<CopyOffer | null>(
           'translation:selection_preview',
           (offer) => {
             if (offer && offer.selectionSession === translationSession) {
+              update({ selectionOffer: offer })
               waitingForApply = true
               clearCancelTimer()
             }
           },
           'main',
         )
+        add<CopyOffer | null>('pipeline:copy_offer', (offer) => {
+          if (!offer && waitingForApply) update({ selectionOffer: null })
+        })
         add<number>(
           'onboarding:translation_cancelled',
           (id) => {
             if (id === translationSession) {
               waitingForApply = false
               translationSession = null
-              update({ stage: 'idle' })
+              update({ stage: 'idle', selectionOffer: null })
             }
           },
           'main',
@@ -204,6 +211,7 @@ export function useExerciseRun(
             translationSession = null
             update({
               stage: 'landed',
+              selectionOffer: null,
               translation: result,
               expectedChars: Array.from(result.text).length,
             })
@@ -245,6 +253,9 @@ export function useExerciseRun(
 
     return () => {
       disposed = true
+      if (waitingForApply && translationSession !== null) {
+        void invoke('resolve_translation_preview', { id: translationSession, apply: false }).catch(() => {})
+      }
       clearCancelTimer()
       unlisteners.forEach((unlisten) => unlisten())
     }

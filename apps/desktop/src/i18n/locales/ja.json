@@ -275,7 +275,7 @@
       },
       "selectionTranslate": {
         "title": "選択部分を翻訳",
-        "script": "下の選択したテキストが{{language}}の訳に置き換わります。",
+        "script": "翻訳を確認し、「適用」を選ぶと選択中のテキストが置き換わります。",
         "instruction": "テキストを選択したまま {{key}} を押し、話さずにもう一度 {{key}} を押します。",
         "instructionHold": "テキストを選択したまま、話さずに {{key}} を少し押し続けます。",
         "success": "{{language}}の結果です。訳文を確認してください。"

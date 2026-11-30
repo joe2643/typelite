@@ -275,7 +275,7 @@
       },
       "selectionTranslate": {
         "title": "Eine Auswahl übersetzen",
-        "script": "Der markierte Text unten wird durch seine Übersetzung in {{language}} ersetzt.",
+        "script": "Prüfe die Übersetzung und wähle „Anwenden“, um den markierten Text zu ersetzen.",
         "instruction": "Lass den Text markiert, drück {{key}} und dann erneut {{key}}, ohne zu sprechen.",
         "instructionHold": "Lass den Text markiert und halte {{key}} kurz gedrückt, ohne zu sprechen.",
         "success": "Ergebnis für {{language}}. Bitte prüfe den Wortlaut."

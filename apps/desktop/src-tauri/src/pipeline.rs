@@ -1119,6 +1119,11 @@ pub struct PipelineHandle {
     preloaded_dictionary: Arc<Mutex<Option<Vec<String>>>>,
     preloaded_correction_rules: Arc<Mutex<Option<Vec<llm::CorrectionRule>>>>,
     preloaded_selected_text: Arc<Mutex<Option<String>>>,
+    #[cfg(target_os = "macos")]
+    selection_anchor: Arc<Mutex<Option<output::focus::SelectionAnchor>>>,
+
+    // Accessibility could not read this highlight before recording. Read it on release.
+    defer_selection_copy: Arc<AtomicBool>,
     preloaded_voice_mode: Arc<Mutex<Option<crate::voice_intent::VoiceMode>>>,
     /// Plan `cursor-context`: the read of the text before the cursor, started when a Dictate
     /// recording starts with "Use text before the cursor" on; taken by its polish.
@@ -1431,6 +1436,9 @@ impl PipelineHandle {
             preloaded_dictionary: Arc::new(Mutex::new(None)),
             preloaded_correction_rules: Arc::new(Mutex::new(None)),
             preloaded_selected_text: Arc::new(Mutex::new(None)),
+            #[cfg(target_os = "macos")]
+            selection_anchor: Default::default(),
+            defer_selection_copy: Default::default(),
             preloaded_voice_mode: Arc::new(Mutex::new(None)),
             text_before_cursor: Arc::new(Mutex::new(None)),
             recording_start: Arc::new(Mutex::new(None)),
@@ -1714,11 +1722,36 @@ impl PipelineHandle {
             self.context_detector
                 .snapshot_for_recording_enabled(config_data.context_adaptation_enabled),
         );
+        let mut defer_copy = false;
         let highlight = if options.force_translate {
-            tokio::task::block_in_place(crate::selection::capture_selected_text)
+            #[cfg(target_os = "macos")]
+            {
+                *self
+                    .selection_anchor
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) =
+                    tokio::task::block_in_place(output::focus::SelectionAnchor::capture);
+                match tokio::task::block_in_place(output::focus::focused_selected_text) {
+                    output::focus::SelectedText::Text(text) => Some(text),
+                    output::focus::SelectedText::Nothing => None,
+                    output::focus::SelectedText::Unknown => {
+                        defer_copy = true;
+                        None
+                    }
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            if config_data.hotkey_mode == "hold" {
+                defer_copy = true;
+                None
+            } else {
+                tokio::task::block_in_place(crate::selection::capture_selected_text)
+            }
         } else {
             None
         };
+        self.defer_selection_copy
+            .store(defer_copy, Ordering::Release);
         *self
             .preloaded_selected_text
             .lock()
@@ -2317,10 +2350,37 @@ impl PipelineHandle {
             .unwrap_or_else(|e| e.into_inner())
             .unwrap_or(crate::voice_intent::VoiceMode::Dictate);
         let selected_text = if run_voice_mode == crate::voice_intent::VoiceMode::Translate {
-            self.preloaded_selected_text
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take()
+            if self.defer_selection_copy.swap(false, Ordering::AcqRel) {
+                let app_matches = self
+                    .preloaded_app_ctx
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .is_some_and(|ctx| {
+                        !ctx.target_guard.is_empty()
+                            && self
+                                .context_detector
+                                .target_still_matches_now(&ctx.target_guard)
+                    });
+                #[cfg(target_os = "macos")]
+                let app_matches = app_matches
+                    && self
+                        .selection_anchor
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_ref()
+                        .is_none_or(|a| a.still_matches());
+                if !app_matches {
+                    self.abort();
+                    anyhow::bail!("The selection target changed during recording");
+                }
+                tokio::task::block_in_place(|| self.capture_selected_text())
+            } else {
+                self.preloaded_selected_text
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+            }
         } else if crate::selection::should_capture_selection(
             run_voice_mode,
             config_data.selected_text_enabled,
@@ -2536,7 +2596,7 @@ impl PipelineHandle {
                     upload: upload_probe.snapshot(),
                     transcript_at: Some(transcript_at),
                     ai: config.polish_enabled.then_some(llm_elapsed),
-                    pastes: true,
+                    pastes: !selection_translate,
                     end_at: stop_start + total_elapsed,
                     outcome: polish_outcome
                         .error_code
@@ -2550,6 +2610,7 @@ impl PipelineHandle {
         // Plan `typing-speed-and-nudge`: a pasted result adds to the speaking speed. Only the
         // word count and the recording length are kept; the text is not.
         if !self.abort_flag.load(Ordering::SeqCst)
+            && !selection_translate
             && polish_outcome.error_code.is_none()
             && !final_text.trim().is_empty()
         {
@@ -2728,11 +2789,8 @@ impl PipelineHandle {
         // Plan `translation-language-presets`: a translation uses its language's AI preset.
         let review_selection = voice_mode == crate::voice_intent::VoiceMode::Translate
             && selected_text_has_content(selected_text.as_deref());
-        let (translate_enabled, target_lang) = if review_selection {
-            (true, config.translation.active_target.clone())
-        } else {
-            request_translation(&voice_intent, provider_text, config)
-        };
+        let (translate_enabled, target_lang) =
+            request_translation(&voice_intent, provider_text, config);
         let ai_preset = request_ai_preset(config, translate_enabled, &target_lang);
         let llm_api_key = match resolve_llm_preset_secret(&ai_preset.id, &SystemCredentialVault) {
             Ok(secret) => secret,
@@ -3859,14 +3917,24 @@ impl PipelineHandle {
             crate::copy_pill::COPY_OFFER_EVENT,
             Option::<crate::copy_pill::CopyOffer>::None,
         );
-        if !apply {
-            if preview.tutorial {
-                let _ = self
-                    .app_handle
-                    .emit_to("main", "onboarding:translation_cancelled", id);
-            }
-            return Ok(());
+        let result = if apply {
+            self.apply_selection_preview(&preview).await
+        } else {
+            Ok(())
+        };
+        if preview.tutorial && (!apply || result.is_err()) {
+            let _ = self
+                .app_handle
+                .emit_to("main", "onboarding:translation_cancelled", id);
         }
+        result
+    }
+
+    async fn apply_selection_preview(
+        &self,
+        preview: &SelectionPreview,
+    ) -> std::result::Result<(), String> {
+        let id = preview.id;
         let config = self.load_config().await;
         let valid = || {
             should_finalize_stt_task(&self.abort_flag, &self.active_stt_session_id, id)
@@ -3875,6 +3943,16 @@ impl PipelineHandle {
                     .context_detector
                     .target_still_matches_now(&preview.guard)
         };
+        #[cfg(target_os = "macos")]
+        if !self
+            .selection_anchor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|a| a.still_matches())
+        {
+            return Err("translation_selection_changed".into());
+        }
         if !valid()
             || tokio::task::block_in_place(crate::selection::capture_selected_text).as_deref()
                 != Some(preview.source.as_str())

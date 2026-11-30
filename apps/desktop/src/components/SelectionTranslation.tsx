@@ -7,9 +7,11 @@ import { targetLanguageLabel } from '../lib/constants'
 export function SelectionTranslation({
   offer,
   onError,
+  prepareApply,
 }: {
   offer: CopyOffer
   onError: (message: string) => void
+  prepareApply?: () => boolean
 }) {
   const { t } = useTranslation()
   const [busy, setBusy] = useState(false)
@@ -17,7 +19,9 @@ export function SelectionTranslation({
     if (busy) return
     setBusy(true)
     try {
-      await invoke('resolve_translation_preview', { id: offer.selectionSession, apply })
+      const valid = !apply || !prepareApply || prepareApply()
+      await invoke('resolve_translation_preview', { id: offer.selectionSession, apply: apply && valid })
+      if (!valid) onError(t('translate.selectionChanged'))
     } catch {
       onError(t('translate.selectionChanged'))
     } finally {

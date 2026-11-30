@@ -56,7 +56,7 @@ export function ExercisePage({ role, exercise, onPassed }: Props) {
   useLiveShortcuts()
   return (
     <ExerciseCard
-      key={attempt}
+      key={exercise.id + attempt}
       role={role}
       exercise={exercise}
       onPassed={onPassed}
@@ -75,7 +75,6 @@ function ExerciseCard({
 }) {
   const { t } = useTranslation()
   const hotkeys = useAppStore((s) => s.config.hotkeys)
-  const selectionOffer = useAppStore((s) => s.copyOffer)
   const [applyError, setApplyError] = useState('')
   const translation = useAppStore((s) => s.config.translation)
   const { id, kind } = exercise
@@ -109,6 +108,7 @@ function ExerciseCard({
       boxRef.current?.selectionEnd ?? boxTextRef.current.length,
     ],
   }))
+  const selectionOffer = run.selectionOffer
   const [verdict, setVerdict] = useState<Verdict>(null)
   const latestPassed = useRef(onPassed)
   useEffect(() => {
@@ -126,6 +126,7 @@ function ExerciseCard({
 
   // A new run clears an earlier "Not quite"; a success stays.
   useEffect(() => {
+    if (run.stage === 'listening') setApplyError('')
     if (run.stage === 'listening')
       setVerdict((previous) => (previous === 'success' ? previous : null))
   }, [run.stage])
@@ -136,7 +137,7 @@ function ExerciseCard({
     boxText,
     prefill,
     answer: run.answer,
-    target,
+    target: id === 'selectionTranslate' && run.translation ? run.translation.target : target,
     selection: run.selection,
     translation: run.translation,
   }
@@ -194,7 +195,7 @@ function ExerciseCard({
 
   return (
     <div className="flex flex-col gap-3">
-      {id === 'speakTranslate' ? (
+      {id === 'speakTranslate' || (id === 'selectionTranslate' && !holdMode) ? (
         <TranslateLegend
           keys={keys}
           stopKeys={stopKeys}
@@ -208,6 +209,11 @@ function ExerciseCard({
         </p>
       )}
 
+      {id === 'selectionTranslate' && holdMode && canSwitch && (
+        <p className="m-0 text-center text-[13px]">
+          <KeyCaps keys={switchKeys!} /> {t('onboarding.exercises.legend.switch')}
+        </p>
+      )}
       {id === 'selectionTranslate' && (
         <div className="flex justify-center gap-3" aria-live="polite">
           {translation.targets.map((code) => (
@@ -223,11 +229,21 @@ function ExerciseCard({
       )}
       {id === 'selectionTranslate' && selectionOffer?.selectionSession !== undefined && (
         <div className="tutorial-top">
-          <SelectionTranslation offer={selectionOffer} onError={setApplyError} />
+          <SelectionTranslation
+            offer={selectionOffer}
+            onError={setApplyError}
+            prepareApply={() => {
+              const box = boxRef.current
+              if (!box || box.value !== run.before || box.selectionStart !== run.selection[0] ||
+                box.selectionEnd !== run.selection[1]) return false
+              box.focus({ preventScroll: true })
+              return true
+            }}
+          />
         </div>
       )}
       {applyError && <p role="alert">{applyError}</p>}
-      {success || showTranslationResult ? (
+      {id === 'selectionTranslate' && selectionOffer?.selectionSession !== undefined ? null : success || showTranslationResult ? (
         <div className="tutorial-top tutorial-result" data-testid="result-card">
           <p className="tutorial-result-title">
             {success ? <CheckCircle2 size={16} aria-hidden /> : <Info size={16} aria-hidden />}
@@ -285,7 +301,7 @@ function ExerciseCard({
         />
       )}
 
-      <div className="tutorial-line" data-testid="result-line" data-view={view}>
+      <div className="tutorial-line" data-testid="result-line" data-view={view} hidden={id === 'selectionTranslate' && selectionOffer?.selectionSession !== undefined}>
         <ResultLine
           view={view}
           role={role}

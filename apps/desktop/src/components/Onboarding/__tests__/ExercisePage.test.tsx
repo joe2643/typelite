@@ -466,3 +466,19 @@ describe('Ask exercises', () => {
     await waitFor(() => expect(line()).toHaveAttribute('data-view', 'miss'))
   })
 })
+
+it('shows a selection preview only for the current tutorial run, including after reopening', async () => {
+  const page = await renderExercise('selectionTranslate')
+  const offer = { text: 'fixture preview', targetLang: 'ja', selectionSession: 41 }
+  startTranslation(42)
+  emit('pipeline:state', 'polishing')
+  emit('translation:selection_preview', offer)
+  expect(screen.queryByText(offer.text)).toBeNull()
+  emit('translation:selection_preview', { ...offer, selectionSession: 42 })
+  expect(screen.getByText(offer.text)).toBeTruthy()
+  expect(page.onPassed).not.toHaveBeenCalled()
+  page.unmount()
+  await renderExercise('selectionTranslate')
+  emit('translation:selection_preview', { ...offer, selectionSession: 42 })
+  expect(screen.queryByText(offer.text)).toBeNull()
+})

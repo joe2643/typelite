@@ -184,7 +184,7 @@ export function useTauriEvents(windowLabel: "main" | "capsule" = "main") {
     // Plan `copy-when-no-field`: the Copy pill opens with a result, or closes (null, for example on
     // Escape).
     addListener<CopyOffer | null>('pipeline:copy_offer', setCopyOffer)
-    addListener<CopyOffer>('translation:selection_preview', setCopyOffer, windowLabel)
+    if (windowLabel === 'capsule') addListener<CopyOffer>('translation:selection_preview', setCopyOffer, windowLabel)
     // Plan `typing-speed-and-nudge`: show the typing nudge in the pill.
     addListener<void>(TYPING_NUDGE_EVENT, () => useAppStore.getState().setTypingNudge(true))
     addListener<PipelineErrorPayload>('pipeline:error', (payload) => {
