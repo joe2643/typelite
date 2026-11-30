@@ -819,6 +819,8 @@
     "notConnected": "{{name}} (nicht verbunden)"
   },
   "translate": {
+    "apply": "Anwenden",
+    "selectionChanged": "Bitte den Text erneut auswählen und nochmals versuchen.",
     "targetsLabel": "Übersetzungssprachen",
     "remove": "Entfernen",
     "pillLanguage": "Übersetzen in {{language}}",

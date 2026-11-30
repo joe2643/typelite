@@ -819,6 +819,8 @@
     "notConnected": "{{name}}（未接続）"
   },
   "translate": {
+    "apply": "適用",
+    "selectionChanged": "選択範囲を確認し、もう一度お試しください。",
     "targetsLabel": "翻訳先の言語",
     "remove": "削除",
     "pillLanguage": "{{language}}に翻訳",

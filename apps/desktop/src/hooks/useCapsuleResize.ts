@@ -111,6 +111,7 @@ function visualLength(text: string): number {
 
 /** The Copy pill's size: short results get the narrower pill (the language tag takes room too). */
 export function copyPillSize(offer: CopyOffer | null): CapsuleSize {
+  if (offer?.selectionSession !== undefined) return { width: 400, height: 156 }
   if (!offer) return COPY_PILL_SIZE
   const tag = offer.targetLang ? 4 : 0
   return visualLength(offer.text.trim()) + tag <= COPY_PILL_SHORT_TEXT

@@ -16,6 +16,7 @@ import {
 import type { CheckInput, Exercise, ExerciseId } from './exercises'
 import { decideDelay, exerciseView } from './exerciseFlow'
 import type { ExerciseView, Verdict } from './exerciseFlow'
+import { SelectionTranslation } from '../SelectionTranslation'
 import { KeyCaps, KeyText } from './KeyCaps'
 import { KEY_TOKENS } from './keyTokens'
 import { bindingKeys, roleBindings } from './shortcutConfig'
@@ -74,6 +75,8 @@ function ExerciseCard({
 }) {
   const { t } = useTranslation()
   const hotkeys = useAppStore((s) => s.config.hotkeys)
+  const selectionOffer = useAppStore((s) => s.copyOffer)
+  const [applyError, setApplyError] = useState('')
   const translation = useAppStore((s) => s.config.translation)
   const { id, kind } = exercise
   const base = `onboarding.exercises.${id}`
@@ -205,6 +208,25 @@ function ExerciseCard({
         </p>
       )}
 
+      {id === 'selectionTranslate' && (
+        <div className="flex justify-center gap-3" aria-live="polite">
+          {translation.targets.map((code) => (
+            <span
+              key={code}
+              aria-current={target === code}
+              className={target === code ? 'font-bold text-accent' : 'text-text-secondary'}
+            >
+              {targetLanguageLabel(code, t)}
+            </span>
+          ))}
+        </div>
+      )}
+      {id === 'selectionTranslate' && selectionOffer?.selectionSession !== undefined && (
+        <div className="tutorial-top">
+          <SelectionTranslation offer={selectionOffer} onError={setApplyError} />
+        </div>
+      )}
+      {applyError && <p role="alert">{applyError}</p>}
       {success || showTranslationResult ? (
         <div className="tutorial-top tutorial-result" data-testid="result-card">
           <p className="tutorial-result-title">

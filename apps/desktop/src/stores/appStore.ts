@@ -287,6 +287,7 @@ export interface InsertResult {
  * with a Copy button. `targetLang` is the language code of a translation, else null.
  */
 export interface CopyOffer {
+  selectionSession?: number
   text: string
   targetLang: string | null
 }

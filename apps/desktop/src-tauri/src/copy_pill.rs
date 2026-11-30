@@ -21,6 +21,8 @@ pub const COPY_OFFER_EVENT: &str = "pipeline:copy_offer";
 pub struct CopyOffer {
     pub text: String,
     pub target_lang: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection_session: Option<u64>,
 }
 
 /// A run that may end in the Copy pill (Dictate and Translate; Ask never does). Carries the
@@ -206,6 +208,7 @@ mod tests {
     fn the_offer_serializes_for_the_frontend() {
         let offer = CopyOffer {
             text: "Hi".to_string(),
+            selection_session: None,
             target_lang: Some("ja".to_string()),
         };
         assert_eq!(

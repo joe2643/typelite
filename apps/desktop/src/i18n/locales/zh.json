@@ -819,6 +819,8 @@
     "notConnected": "{{name}}（未连接）"
   },
   "translate": {
+    "apply": "应用",
+    "selectionChanged": "选区已更改或不可用，请重新选择后再试。",
     "targetsLabel": "翻译语言",
     "remove": "移除",
     "pillLanguage": "翻译为{{language}}",

@@ -87,6 +87,7 @@ export function useExerciseRun(
     let disposed = false
     let cancelTimer: ReturnType<typeof setTimeout> | null = null
     let runMode: VoiceMode | null = null
+    let waitingForApply = false
     let translationSession: number | null = null
     const unlisteners: Array<() => void> = []
     const add = <T>(event: string, handler: (payload: T) => void, target?: string) => {
@@ -122,7 +123,7 @@ export function useExerciseRun(
       if (stage.current === 'listening') {
         translationSession = null
         update({ stage: 'idle' })
-      } else if (stage.current === 'writing' && !cancelTimer) {
+      } else if (stage.current === 'writing' && !waitingForApply && !cancelTimer) {
         cancelTimer = setTimeout(() => {
           cancelTimer = null
           if (stage.current === 'writing') {
@@ -164,9 +165,32 @@ export function useExerciseRun(
       add<string>(EXERCISE_EVENTS.askError, (message) => update({ stage: 'idle', error: message }))
     } else {
       if (mode === 'translate') {
+        add<{ selectionSession?: number } | null>(
+          'translation:selection_preview',
+          (offer) => {
+            if (offer && offer.selectionSession === translationSession) {
+              waitingForApply = true
+              clearCancelTimer()
+            }
+          },
+          'main',
+        )
+        add<number>(
+          'onboarding:translation_cancelled',
+          (id) => {
+            if (id === translationSession) {
+              waitingForApply = false
+              translationSession = null
+              update({ stage: 'idle' })
+            }
+          },
+          'main',
+        )
+
         add<number>(
           EXERCISE_EVENTS.translationStarted,
           (id) => {
+            waitingForApply = false
             translationSession = id
             runMode = mode
             startRun()

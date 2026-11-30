@@ -1135,12 +1135,24 @@ pub struct PipelineHandle {
     pipeline_lock: Arc<tokio::sync::Mutex<()>>,
     /// Plan `copy-when-no-field`: the result shown in the Copy pill, while the pill is up.
     copy_offer: crate::copy_pill::CopyOfferSlot,
+    selection_preview: Arc<Mutex<Option<SelectionPreview>>>,
     /// Plan `translation-language-presets`: the AI preset the last AI request used, for the
     /// Speed board (a translation can use another preset than AI polish).
     last_ai_preset_id: Arc<Mutex<Option<String>>>,
 }
 
+struct SelectionPreview {
+    id: u64,
+    source: String,
+    text: String,
+    target: String,
+    guard: TargetAppGuard,
+    app: String,
+    tutorial: bool,
+}
+
 struct PolishTextInput<'a> {
+    session_id: Option<u64>,
     raw_text: &'a str,
     tutorial_translation_id: Option<u64>,
     voice_mode: crate::voice_intent::VoiceMode,
@@ -1427,6 +1439,7 @@ impl PipelineHandle {
             shared_client,
             pipeline_lock: Arc::new(tokio::sync::Mutex::new(())),
             copy_offer: crate::copy_pill::CopyOfferSlot::default(),
+            selection_preview: Default::default(),
             last_ai_preset_id: Arc::new(Mutex::new(None)),
         }
     }
@@ -1539,6 +1552,7 @@ impl PipelineHandle {
         // Set abort flag so any running stop() exits early
         self.abort_flag.store(true, Ordering::SeqCst);
         self.active_stt_session_id.fetch_add(1, Ordering::SeqCst);
+        self.dismiss_copy_offer();
         self.active_deadline_session_id.store(0, Ordering::SeqCst);
 
         // Stop audio capture (closes channel → STT task terminates naturally)
@@ -1700,6 +1714,15 @@ impl PipelineHandle {
             self.context_detector
                 .snapshot_for_recording_enabled(config_data.context_adaptation_enabled),
         );
+        let highlight = if options.force_translate {
+            tokio::task::block_in_place(crate::selection::capture_selected_text)
+        } else {
+            None
+        };
+        *self
+            .preloaded_selected_text
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = highlight;
         let dictionary_store = self.app_handle.state::<storage::DictionaryStore>();
         let dict_words = dictionary_store.words().await;
         let correction_rules = dictionary_store
@@ -2019,13 +2042,6 @@ impl PipelineHandle {
             }
         });
 
-        // Selected text will be captured in stop() after hotkey is released,
-        // so Ctrl+C simulation won't conflict with held keys.
-        *self
-            .preloaded_selected_text
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = None;
-
         // STT streaming task — provider is already connected
         let app_handle = self.app_handle.clone();
         let accumulated = self.accumulated_text.clone();
@@ -2300,7 +2316,12 @@ impl PipelineHandle {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .unwrap_or(crate::voice_intent::VoiceMode::Dictate);
-        let selected_text = if crate::selection::should_capture_selection(
+        let selected_text = if run_voice_mode == crate::voice_intent::VoiceMode::Translate {
+            self.preloaded_selected_text
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+        } else if crate::selection::should_capture_selection(
             run_voice_mode,
             config_data.selected_text_enabled,
         ) {
@@ -2481,6 +2502,7 @@ impl PipelineHandle {
         let polish_outcome = self
             .polish_text(PolishTextInput {
                 raw_text: &raw_text,
+                session_id: stt_control.as_ref().map(|c| c.id),
                 tutorial_translation_id: stt_control
                     .as_ref()
                     .filter(|control| control.tutorial_translation)
@@ -2668,6 +2690,7 @@ impl PipelineHandle {
     /// Returns (final_text, llm_elapsed_duration).
     async fn polish_text(&self, input: PolishTextInput<'_>) -> PolishTextOutcome {
         let PolishTextInput {
+            session_id,
             raw_text,
             tutorial_translation_id,
             voice_mode,
@@ -2703,8 +2726,13 @@ impl PipelineHandle {
             .with_error_code("voice_route_failed");
         };
         // Plan `translation-language-presets`: a translation uses its language's AI preset.
-        let (translate_enabled, target_lang) =
-            request_translation(&voice_intent, provider_text, config);
+        let review_selection = voice_mode == crate::voice_intent::VoiceMode::Translate
+            && selected_text_has_content(selected_text.as_deref());
+        let (translate_enabled, target_lang) = if review_selection {
+            (true, config.translation.active_target.clone())
+        } else {
+            request_translation(&voice_intent, provider_text, config)
+        };
         let ai_preset = request_ai_preset(config, translate_enabled, &target_lang);
         let llm_api_key = match resolve_llm_preset_secret(&ai_preset.id, &SystemCredentialVault) {
             Ok(secret) => secret,
@@ -2776,8 +2804,7 @@ impl PipelineHandle {
         let llm_config = llm::builtin::llm_config(ai_preset, llm_api_key).await;
         let provider = llm::create_provider(Some(self.shared_client.clone()));
 
-        let streaming_strategy = provider_plan
-            .allow_streaming
+        let streaming_strategy = (provider_plan.allow_streaming && !review_selection)
             .then(|| streaming_insert_strategy_for_runtime(config, selected_text.as_deref()))
             .flatten()
             // Plan `copy-when-no-field`: never stream into something that is not a text field; the
@@ -3138,6 +3165,46 @@ impl PipelineHandle {
                     return PolishTextOutcome::normal(raw_text.to_string(), elapsed);
                 }
 
+                if review_selection {
+                    if let (Some(id), Some(source)) =
+                        (session_id, selected_text_for_execution.as_ref())
+                    {
+                        let mut slot = self
+                            .selection_preview
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        if should_finalize_stt_task(
+                            &self.abort_flag,
+                            &self.active_stt_session_id,
+                            id,
+                        ) {
+                            *slot = Some(SelectionPreview {
+                                id,
+                                source: source.clone(),
+                                text: response.polished_text.clone(),
+                                target: req.target_lang.clone(),
+                                guard: app_ctx.target_guard.clone(),
+                                app: app_ctx.profile.app_label.clone(),
+                                tutorial: tutorial_translation_id == Some(id),
+                            });
+                            let _ = self.app_handle.emit_to(
+                                if tutorial_translation_id == Some(id) {
+                                    "main"
+                                } else {
+                                    "capsule"
+                                },
+                                "translation:selection_preview",
+                                crate::copy_pill::CopyOffer {
+                                    text: response.polished_text.clone(),
+                                    target_lang: Some(req.target_lang.clone()),
+                                    selection_session: Some(id),
+                                },
+                            );
+                        }
+                    }
+                    return PolishTextOutcome::normal(response.polished_text, elapsed);
+                }
+
                 let selected_text_available = if voice_intent.placement
                     == crate::voice_intent::VoiceOutputPlacement::ReplaceSelection
                 {
@@ -3391,6 +3458,7 @@ impl PipelineHandle {
         let outcome = self
             .polish_text(PolishTextInput {
                 raw_text: utterance,
+                session_id: None,
                 tutorial_translation_id: None,
                 voice_mode: crate::voice_intent::VoiceMode::Ask,
                 config,
@@ -3459,6 +3527,7 @@ impl PipelineHandle {
         let outcome = self
             .polish_text(PolishTextInput {
                 raw_text: text,
+                session_id: None,
                 tutorial_translation_id: None,
                 voice_mode: crate::voice_intent::VoiceMode::Dictate,
                 config,
@@ -3734,6 +3803,7 @@ impl PipelineHandle {
             Some(crate::copy_pill::CopyOffer {
                 text: text.to_string(),
                 target_lang: run.target_lang.clone(),
+                selection_session: None,
             }),
         );
     }
@@ -3741,11 +3811,27 @@ impl PipelineHandle {
     /// True while the Copy pill offers a result.
     pub fn has_copy_offer(&self) -> bool {
         self.copy_offer.is_up()
+            || self
+                .selection_preview
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
     }
 
     /// Closes the Copy pill (Escape, the countdown, or a new run). Returns true when it was up.
     pub fn dismiss_copy_offer(&self) -> bool {
-        let was_up = self.copy_offer.clear();
+        let selection = self
+            .selection_preview
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let had_selection = selection.is_some();
+        if let Some(p) = selection.filter(|p| p.tutorial) {
+            let _ = self
+                .app_handle
+                .emit_to("main", "onboarding:translation_cancelled", p.id);
+        }
+        let was_up = self.copy_offer.clear() || had_selection;
         if was_up {
             let _ = self.app_handle.emit(
                 crate::copy_pill::COPY_OFFER_EVENT,
@@ -3753,6 +3839,65 @@ impl PipelineHandle {
             );
         }
         was_up
+    }
+
+    pub async fn resolve_translation_preview(
+        &self,
+        id: u64,
+        apply: bool,
+    ) -> std::result::Result<(), String> {
+        let _lock = self.pipeline_lock.lock().await;
+        let preview = {
+            let mut slot = self
+                .selection_preview
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            slot.take_if(|p| p.id == id)
+                .ok_or("translation_preview_expired")?
+        };
+        let _ = self.app_handle.emit(
+            crate::copy_pill::COPY_OFFER_EVENT,
+            Option::<crate::copy_pill::CopyOffer>::None,
+        );
+        if !apply {
+            if preview.tutorial {
+                let _ = self
+                    .app_handle
+                    .emit_to("main", "onboarding:translation_cancelled", id);
+            }
+            return Ok(());
+        }
+        let config = self.load_config().await;
+        let valid = || {
+            should_finalize_stt_task(&self.abort_flag, &self.active_stt_session_id, id)
+                && !preview.guard.is_empty()
+                && self
+                    .context_detector
+                    .target_still_matches_now(&preview.guard)
+        };
+        if !valid()
+            || tokio::task::block_in_place(crate::selection::capture_selected_text).as_deref()
+                != Some(preview.source.as_str())
+            || !valid()
+        {
+            return Err("translation_selection_changed".into());
+        }
+        let result = self
+            .output_text(&preview.text, &preview.app, &preview.guard, &config, None)
+            .await;
+        self.set_state(PipelineState::Idle);
+        let result = result.map_err(|e| e.to_string())?;
+        if result.status != output::InsertStatus::Inserted
+            || result.chars_inserted != preview.text.chars().count()
+        {
+            return Err("translation_apply_failed".into());
+        }
+        if preview.tutorial {
+            let _ = self.app_handle.emit_to("main","onboarding:translation_result",serde_json::json!({
+                "sessionId":id,"source":preview.source,"text":preview.text,"target":preview.target,"kind":"translate_selection"
+            }));
+        }
+        Ok(())
     }
 
     /// The Copy button: puts the held result on the clipboard and leaves it there (the user

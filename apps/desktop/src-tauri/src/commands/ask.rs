@@ -1464,6 +1464,9 @@ pub(crate) async fn start_reserved_ask_dictation(
     client: tauri::State<'_, reqwest::Client>,
     include_selected_text: bool,
 ) -> Result<AskDictationStartResult, String> {
+    if let Some(pipeline) = app.try_state::<crate::pipeline::PipelineHandle>() {
+        pipeline.dismiss_copy_offer();
+    }
     // Plan `ask-panel-above-pill`: a new run closes the panel from the last one.
     crate::ask_panel::close(&app);
     let result = async {
