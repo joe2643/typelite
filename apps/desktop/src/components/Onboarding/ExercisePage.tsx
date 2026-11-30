@@ -228,7 +228,7 @@ function ExerciseCard({
         </div>
       )}
       {id === 'selectionTranslate' && selectionOffer?.selectionSession !== undefined && (
-        <div className="tutorial-top">
+        <div className="tutorial-top !p-0">
           <SelectionTranslation
             offer={selectionOffer}
             onError={setApplyError}

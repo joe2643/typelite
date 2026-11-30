@@ -39,9 +39,8 @@ export function SelectionTranslation({
       onPointerUp={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.preventDefault()}
     >
-      <b>{targetLanguageLabel(offer.targetLang ?? '', t)}</b>
-      <p className="m-0 min-h-0 flex-1 overflow-auto whitespace-pre-wrap">{offer.text}</p>
-      <div className="flex justify-end gap-3">
+      <div className="flex shrink-0 items-center gap-3">
+        <b className="mr-auto">{targetLanguageLabel(offer.targetLang ?? '', t)}</b>
         <button type="button" disabled={busy} onClick={() => void resolve(false)}>
           {t('common.cancel')}
         </button>
@@ -54,6 +53,9 @@ export function SelectionTranslation({
           {t('translate.apply')}
         </button>
       </div>
+      <p className="m-0 min-h-0 flex-1 select-text overflow-auto whitespace-pre-wrap text-left leading-5">
+        {offer.text}
+      </p>
     </section>
   )
 }
