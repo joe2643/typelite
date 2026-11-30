@@ -288,6 +288,7 @@
         "success": "Respondido en la ventana Preguntar."
       },
       "edit": {
+        "review": "Revisa la versión más corta en la cápsula y selecciona Aplicar.",
         "title": "Edita con la voz",
         "script": "Hazlo más corto.",
         "prefill": "Hola, solo quería saber si tuviste ocasión de mirar el borrador que te envié la semana pasada, sin ninguna prisa.",

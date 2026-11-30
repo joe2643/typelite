@@ -75,6 +75,7 @@ pub enum AskResultOutput {
     PopupAnswer,
     OpenedSearch,
     InsertedText,
+    SelectionReview,
     CopiedFallback,
     /// Plan `ask-translate-and-live-questions`: the question needs live information and OraType
     /// could not look it up (no search provider, or the search failed; see `live_search`). The
@@ -331,6 +332,7 @@ pub struct AskDictationSession {
     operation_id: String,
     recording_context: RecordingContext,
     selected_text: Option<String>,
+    selection_review: Option<crate::pipeline::AskSelectionReview>,
     transcript: Arc<Mutex<String>>,
     /// Plan `language-routing-everywhere`: what the speech provider heard, for the router.
     heard: Arc<Mutex<HeardSpeech>>,
@@ -571,7 +573,10 @@ impl AskDictationResult {
     }
 
     pub(crate) fn should_show_window(&self) -> bool {
-        self.output != AskResultOutput::InsertedText
+        !matches!(
+            self.output,
+            AskResultOutput::InsertedText | AskResultOutput::SelectionReview
+        )
     }
 }
 
@@ -1489,6 +1494,16 @@ pub(crate) async fn start_reserved_ask_dictation(
         } else {
             None
         };
+        let selection_review = selected_text.as_ref().and_then(|_| {
+            let pipeline = app.try_state::<crate::pipeline::PipelineHandle>()?;
+            let tutorial = app
+                .try_state::<crate::shortcut_gate::ShortcutGateState>()
+                .is_some_and(|state| {
+                    matches!(state.get(), crate::shortcut_gate::ShortcutGate::Only(roles)
+                        if roles.contains(&crate::hotkey::HotkeyRole::Ask))
+                });
+            Some(pipeline.begin_ask_selection_review(tutorial))
+        });
         let start_result = AskDictationStartResult::from_selected_text(selected_text.as_deref());
         if selected_text.is_some() {
             tracing::info!("Ask shortcut captured selected text context");
@@ -1573,6 +1588,7 @@ pub(crate) async fn start_reserved_ask_dictation(
                     operation_id,
                     recording_context,
                     selected_text,
+                    selection_review,
                     transcript: transcript.clone(),
                     heard: heard.clone(),
                     error: error.clone(),
@@ -1601,6 +1617,9 @@ pub(crate) async fn start_reserved_ask_dictation(
             ASK_HANDS_FREE_EVENT,
             state.is_hands_free().then_some(config.hands_free.action),
         );
+        if let Some(review) = selection_review.filter(|review| review.tutorial) {
+            let _ = app.emit_to("main", "onboarding:ask_edit_started", review.id);
+        }
         emit_capsule_state(&app, PipelineState::AskRecording);
         let _ = app.emit("recording:deadline", recording_deadline.event);
         // The pill's waveform follows the voice while Ask records, as in Dictate
@@ -2003,7 +2022,7 @@ pub async fn stop_ask_dictation(
             // Plan `translate-selection-panel`: an Ask translation goes to the panel, not the app.
             let for_panel =
                 voice_intent.placement == crate::voice_intent::VoiceOutputPlacement::PopupAnswer;
-            pastes = !for_panel;
+            pastes = !for_panel && voice_intent.kind != VoiceIntentKind::RewriteSelection;
             let draft_started = std::time::Instant::now();
             let draft = app
                 .state::<crate::pipeline::PipelineHandle>()
@@ -2013,6 +2032,7 @@ pub async fn stop_ask_dictation(
                     &question,
                     session.selected_text.clone(),
                     voice_intent.clone(),
+                    session.selection_review,
                 )
                 .await;
             ai_elapsed = Some(
@@ -2032,7 +2052,15 @@ pub async fn stop_ask_dictation(
                 question,
                 draft.text,
                 voice_intent.kind,
-                AskDictationResultMetadata::from_draft_execution(&draft.execution),
+                draft.execution.as_ref().map_or_else(
+                    || AskDictationResultMetadata {
+                        output: AskResultOutput::SelectionReview,
+                        requested_placement:
+                            crate::voice_intent::VoiceOutputPlacement::ReplaceSelection,
+                        ..AskDictationResultMetadata::popup(true, selected_text_truncated)
+                    },
+                    AskDictationResultMetadata::from_draft_execution,
+                ),
             );
             if result.output == AskResultOutput::Translation {
                 let target = panel_translation_target(&result.question, &config);

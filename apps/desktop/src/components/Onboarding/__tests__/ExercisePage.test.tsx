@@ -462,37 +462,61 @@ describe('Ask exercises', () => {
     expect(onPassed).toHaveBeenCalledTimes(1)
   })
 
-  it('waits for an in-place edit to reach the block before deciding', async () => {
+  it('preserves the original until Apply and only passes the current reviewed edit', async () => {
     const { onPassed } = await renderExercise('edit')
-    const prefill =
-      'Hey, just checking whether you had a chance to look at the draft I sent over last week, no rush at all.'
-    expect(box()).toHaveValue(prefill)
-    expect(screen.getByText('Then say')).toBeInTheDocument()
+    const source = box().value
+    const replacement = 'Did you get a chance to look at my draft? No rush.'
+    const review = { sessionId: 42, kind: 'ask_edit', source, text: replacement }
+    box().setSelectionRange(0, source.length)
 
+    emit('onboarding:ask_edit_started', 42)
     emit('pipeline:state', 'ask_recording')
     emit('ask:final', 'Make this shorter.')
     emit('pipeline:state', 'ask_thinking')
-    emit('ask:result', { question: 'Make this shorter.', answer: '', output: 'insertedText' })
-    await sleep(250)
-    expect(line()).toHaveAttribute('data-view', 'writing')
+    emit('onboarding:ask_edit_preview_ready', 42)
+    emit('pipeline:state', 'idle')
+    emit('onboarding:ask_edit_result', { ...review, sessionId: 41 })
+    expect(box()).toHaveValue(source)
+    expect(onPassed).not.toHaveBeenCalled()
+    expect(
+      screen.getByText('Review the shorter version in the capsule, then choose Apply.'),
+    ).toBeInTheDocument()
 
-    paste('Did you get a chance to look at my draft? No rush.')
+    emit('onboarding:ask_edit_result', review)
     await waitFor(() => expect(line()).toHaveAttribute('data-view', 'success'))
-    expect(within(resultCard()!).getByText('Rewritten shorter.')).toBeInTheDocument()
+    expect(box()).toHaveValue(replacement)
+    expect(invoke).toHaveBeenCalledWith('confirm_tutorial_selection_replacement', {
+      id: 42,
+      applied: true,
+    })
+    expect(resultCard()).toHaveTextContent(source)
     expect(onPassed).toHaveBeenCalledTimes(1)
   })
 
-  it('does not pass an edit that made the text longer', async () => {
-    await renderExercise('edit')
+  it('cancels without replacing the original and rejects a changed selection on Apply', async () => {
+    const { onPassed } = await renderExercise('edit')
+    const source = box().value
+    box().setSelectionRange(0, source.length)
+    emit('onboarding:ask_edit_started', 42)
+    emit('onboarding:ask_edit_preview_ready', 42)
+    emit('onboarding:ask_edit_cancelled', 42)
+    expect(box()).toHaveValue(source)
 
-    emit('pipeline:state', 'ask_recording')
-    emit('pipeline:state', 'ask_thinking')
-    emit('ask:result', {
-      question: 'Make this shorter.',
-      answer: `${box().value} Thanks a lot, really appreciate it!`,
-      output: 'popupAnswer',
+    emit('onboarding:ask_edit_started', 43)
+    emit('onboarding:ask_edit_preview_ready', 43)
+    box().setSelectionRange(1, source.length)
+    emit('onboarding:ask_edit_result', {
+      sessionId: 43,
+      kind: 'ask_edit',
+      source,
+      text: 'Seen my draft?',
     })
-    await waitFor(() => expect(line()).toHaveAttribute('data-view', 'miss'))
+    expect(box()).toHaveValue(source)
+    expect(invoke).toHaveBeenCalledWith('confirm_tutorial_selection_replacement', {
+      id: 43,
+      applied: false,
+    })
+    expect(onPassed).not.toHaveBeenCalled()
   })
 })
 

@@ -238,34 +238,39 @@ describe('Ask checks', () => {
     expect(checkExercise('question', input({ answer: null }))).toBe(false)
   })
 
-  it('an edit passes when the selection was replaced by a shorter version', () => {
-    const prefill = en.onboarding.exercises.edit.prefill
-    const edit = (overrides: Partial<CheckInput>) =>
-      checkExercise('edit', input({ prefill, before: prefill, boxText: prefill, ...overrides }))
-
-    // Expected: replaced in place.
-    expect(edit({ boxText: 'Did you get a chance to look at my draft?' })).toBe(true)
-    expect(wroteText('edit', input({ prefill, boxText: 'Seen my draft?', answer: null }))).toBe(
-      'Seen my draft?',
+  it('requires the current applied edit and a genuinely shorter selection', () => {
+    const source = en.onboarding.exercises.edit.prefill
+    const text = 'Seen my draft?'
+    const base = input({ before: source, boxText: text, selection: [0, source.length] })
+    const edit = { sessionId: 1, kind: 'ask_edit' as const, source, text }
+    expect(checkExercise('edit', { ...base, edit })).toBe(true)
+    expect(checkExercise('edit', { ...base, answer: text })).toBe(false)
+    expect(checkExercise('edit', { ...base, boxText: source, edit })).toBe(false)
+    expect(checkExercise('edit', { ...base, edit: { ...edit, source: 'Another selection' } })).toBe(
+      false,
     )
-    // A replacement that is not shorter fails, even if the panel has a shorter answer.
-    expect(edit({ boxText: `${prefill} Thanks so much!`, answer: 'Short.' })).toBe(false)
-    // Fallback: the replacement could not be made, so the shorter text is in the panel.
-    expect(edit({ answer: 'Had a chance to look at my draft?' })).toBe(true)
-    expect(edit({})).toBe(false)
-    expect(edit({ boxText: `${prefill} Thanks so much!` })).toBe(false)
-    expect(edit({ answer: `${prefill} And one more thing, thanks!` })).toBe(false)
-    expect(wroteText('edit', input({ prefill, boxText: prefill, answer: 'Short.' }))).toBe('Short.')
+    const longer = source + ' Thank you.'
+    expect(
+      checkExercise('edit', { ...base, boxText: longer, edit: { ...edit, text: longer } }),
+    ).toBe(false)
+    expect(wroteText('edit', { ...base, edit })).toBe(text)
   })
 })
 
 describe('localized exercise validation', () => {
   it('accepts a shorter Chinese answer against the localized edit prefill', () => {
     const prefill = zh.onboarding.exercises.edit.prefill
+    const text = '你有空看一下我上周发的草稿吗？不急。'
     expect(
       checkExercise(
         'edit',
-        input({ prefill, boxText: prefill, answer: '你有空看一下我上周发的草稿吗？不急。' }),
+        input({
+          prefill,
+          before: prefill,
+          boxText: text,
+          selection: [0, prefill.length],
+          edit: { sessionId: 1, kind: 'ask_edit', source: prefill, text },
+        }),
       ),
     ).toBe(true)
   })

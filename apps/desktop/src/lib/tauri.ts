@@ -644,6 +644,7 @@ export type AskResultOutput =
   | 'popupAnswer'
   | 'openedSearch'
   | 'insertedText'
+  | 'selectionReview'
   | 'copiedFallback'
   // Plan `ask-translate-and-live-questions`: the question needs live information; the panel offers
   // Answer anyway.

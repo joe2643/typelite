@@ -288,6 +288,7 @@
         "success": "Answered in the Ask window."
       },
       "edit": {
+        "review": "Review the shorter version in the capsule, then choose Apply.",
         "title": "Edit by voice",
         "script": "Make this shorter.",
         "prefill": "Hey, just checking whether you had a chance to look at the draft I sent over last week, no rush at all.",

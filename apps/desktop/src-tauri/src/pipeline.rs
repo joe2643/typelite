@@ -1163,6 +1163,7 @@ struct SelectionPreview {
     guard: TargetAppGuard,
     app: String,
     tutorial: bool,
+    ask_edit: bool,
     status: SelectionReviewStatus,
 }
 
@@ -1174,6 +1175,14 @@ enum SelectionReviewStatus {
 }
 
 impl SelectionPreview {
+    fn tutorial_cancelled_event(&self) -> &'static str {
+        if self.ask_edit {
+            "onboarding:ask_edit_cancelled"
+        } else {
+            "onboarding:translation_cancelled"
+        }
+    }
+
     fn offer(&self) -> crate::copy_pill::CopyOffer {
         crate::copy_pill::CopyOffer {
             text: self.text.clone(),
@@ -1189,6 +1198,7 @@ struct PolishTextInput<'a> {
     session_id: Option<u64>,
     raw_text: &'a str,
     tutorial_translation_id: Option<u64>,
+    ask_review: Option<AskSelectionReview>,
     voice_mode: crate::voice_intent::VoiceMode,
     config: &'a storage::AppConfig,
     app_ctx: &'a RecordingContext,
@@ -1251,9 +1261,15 @@ pub(crate) struct HandsFreeDictation {
     pub execution: Option<crate::voice_intent::executor::VoiceExecutionResult>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct AskSelectionReview {
+    pub id: u64,
+    pub tutorial: bool,
+}
+
 pub(crate) struct AskVoiceDraftOutcome {
     pub text: String,
-    pub execution: crate::voice_intent::executor::VoiceExecutionResult,
+    pub execution: Option<crate::voice_intent::executor::VoiceExecutionResult>,
     /// How long the AI request took (Plan `speed-board`).
     pub llm_elapsed: std::time::Duration,
 }
@@ -2563,6 +2579,7 @@ impl PipelineHandle {
             .polish_text(PolishTextInput {
                 raw_text: &raw_text,
                 session_id: stt_control.as_ref().map(|c| c.id),
+                ask_review: None,
                 tutorial_translation_id: stt_control
                     .as_ref()
                     .filter(|control| control.tutorial_translation)
@@ -2754,6 +2771,7 @@ impl PipelineHandle {
             session_id,
             raw_text,
             tutorial_translation_id,
+            ask_review,
             voice_mode,
             config,
             app_ctx,
@@ -2788,11 +2806,15 @@ impl PipelineHandle {
         };
         // Plan `translation-language-presets`: a translation uses its language's AI preset.
         let selected_text_for_execution = selected_text.clone();
-        let reviewed_source = session_id.zip(
+        let reviewed_source = if voice_mode == crate::voice_intent::VoiceMode::Ask {
+            ask_review.map(|review| review.id)
+        } else {
+            session_id
+        }
+        .zip(
             selected_text_for_execution
                 .as_deref()
-                .filter(|source| !source.trim().is_empty())
-                .filter(|_| voice_mode != crate::voice_intent::VoiceMode::Ask),
+                .filter(|source| !source.trim().is_empty()),
         );
         let stage_review = |text: &str, target: Option<String>| {
             if let Some((id, source)) = reviewed_source {
@@ -2803,7 +2825,9 @@ impl PipelineHandle {
                     target,
                     guard: app_ctx.target_guard.clone(),
                     app: app_ctx.profile.app_label.clone(),
-                    tutorial: tutorial_translation_id == Some(id),
+                    tutorial: tutorial_translation_id == Some(id)
+                        || ask_review.is_some_and(|review| review.tutorial),
+                    ask_edit: ask_review.is_some(),
                     status: SelectionReviewStatus::Pending,
                 });
             }
@@ -3469,9 +3493,23 @@ impl PipelineHandle {
         polish_outcome
     }
 
-    /// Runs an Ask command that writes into the focused app: a draft inserted at the cursor, or
-    /// (Plan `ask-translate-and-live-questions`) an edit or a translation that replaces the
-    /// selection. The Ask caller shows fallbacks.
+    /// Reserve the ID and target range when Ask starts, before the user can move the selection.
+    pub(crate) fn begin_ask_selection_review(&self, tutorial: bool) -> AskSelectionReview {
+        #[cfg(target_os = "macos")]
+        {
+            *self
+                .selection_anchor
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) =
+                tokio::task::block_in_place(output::focus::SelectionAnchor::capture);
+        }
+        AskSelectionReview {
+            id: self.active_stt_session_id.fetch_add(1, Ordering::SeqCst) + 1,
+            tutorial,
+        }
+    }
+
+    /// Runs an Ask draft, a translation for the Ask panel, or a rewrite for selection review.
     pub(crate) async fn run_ask_draft(
         &self,
         config: &storage::AppConfig,
@@ -3479,6 +3517,7 @@ impl PipelineHandle {
         utterance: &str,
         selected_text: Option<String>,
         voice_intent: crate::voice_intent::VoiceIntent,
+        ask_review: Option<AskSelectionReview>,
     ) -> std::result::Result<AskVoiceDraftOutcome, String> {
         let selected_text = match voice_intent.kind {
             crate::voice_intent::VoiceIntentKind::DraftInsert => None,
@@ -3494,6 +3533,13 @@ impl PipelineHandle {
                         .to_string(),
                 )
             }
+        };
+        let ask_review = if voice_intent.kind
+            == crate::voice_intent::VoiceIntentKind::RewriteSelection
+        {
+            Some(ask_review.ok_or("The original selection is no longer available for review.")?)
+        } else {
+            None
         };
         if self.current_state() != PipelineState::Idle {
             return Err("Another voice operation is already active".to_string());
@@ -3518,6 +3564,7 @@ impl PipelineHandle {
                 raw_text: utterance,
                 session_id: None,
                 tutorial_translation_id: None,
+                ask_review,
                 voice_mode: crate::voice_intent::VoiceMode::Ask,
                 config,
                 app_ctx,
@@ -3533,9 +3580,17 @@ impl PipelineHandle {
             .await;
         self.set_state(PipelineState::Idle);
 
-        let execution = outcome.voice_execution.ok_or_else(|| {
-            "Draft was not generated; no application text was changed".to_string()
-        })?;
+        let execution = outcome.voice_execution;
+        let review_ready = ask_review.is_some_and(|review| {
+            self.selection_preview
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|preview| preview.id == review.id)
+        });
+        if !review_ready && execution.is_none() {
+            return Err("Draft was not generated; no application text was changed".to_string());
+        }
         if outcome.final_text.trim().is_empty() {
             return Err("Draft generation returned empty output".to_string());
         }
@@ -3587,6 +3642,7 @@ impl PipelineHandle {
                 raw_text: text,
                 session_id: None,
                 tutorial_translation_id: None,
+                ask_review: None,
                 voice_mode: crate::voice_intent::VoiceMode::Dictate,
                 config,
                 app_ctx,
@@ -3891,7 +3947,7 @@ impl PipelineHandle {
         {
             let _ = self
                 .app_handle
-                .emit_to("main", "onboarding:translation_cancelled", p.id);
+                .emit_to("main", p.tutorial_cancelled_event(), p.id);
         }
         let was_up = self.copy_offer.clear() || had_selection;
         if was_up {
@@ -3912,7 +3968,7 @@ impl PipelineHandle {
             if preview.status != SelectionReviewStatus::Applied {
                 let _ =
                     self.app_handle
-                        .emit_to("main", "onboarding:translation_cancelled", preview.id);
+                        .emit_to("main", preview.tutorial_cancelled_event(), preview.id);
             }
             let _ = self.app_handle.emit(
                 crate::copy_pill::COPY_OFFER_EVENT,
@@ -3933,12 +3989,15 @@ impl PipelineHandle {
         }
         let id = preview.id;
         let tutorial = preview.tutorial;
+        let ready_event = if preview.ask_edit {
+            "onboarding:ask_edit_preview_ready"
+        } else {
+            "onboarding:translation_preview_ready"
+        };
         let offer = preview.offer();
         *slot = Some(preview);
         if tutorial {
-            let _ = self
-                .app_handle
-                .emit_to("main", "onboarding:translation_preview_ready", id);
+            let _ = self.app_handle.emit_to("main", ready_event, id);
         }
         let _ = self
             .app_handle
@@ -4039,13 +4098,17 @@ impl PipelineHandle {
                 .app_handle
                 .emit_to(
                     "main",
-                    "onboarding:translation_result",
+                    if preview.ask_edit {
+                        "onboarding:ask_edit_result"
+                    } else {
+                        "onboarding:translation_result"
+                    },
                     serde_json::json!({
                         "sessionId": id,
                         "source": preview.source,
                         "text": preview.text,
                         "target": preview.target,
-                        "kind": "translate_selection"
+                        "kind": if preview.ask_edit { "ask_edit" } else { "translate_selection" }
                     }),
                 )
                 .map_err(|error| error.to_string());
