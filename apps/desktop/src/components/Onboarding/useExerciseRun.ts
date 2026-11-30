@@ -7,16 +7,17 @@ import type { AskDictationResult } from '../../lib/tauri'
 import { capsuleErrorKeyFromPayload } from '../../lib/capsuleError'
 import type { PipelineErrorPayload } from '../../lib/capsuleError'
 import type { RunStage } from './exerciseFlow'
-import type { TranslationExerciseResult } from './exercises'
+import type {
+  AskEditExerciseResult,
+  SelectionExerciseResult,
+  TranslationExerciseResult,
+} from './exercises'
 
 /** Backend events an exercise listens to. */
 export const EXERCISE_EVENTS = {
   voiceMode: 'pipeline:voice_mode',
   sttFinal: 'stt:final',
   insertResult: 'pipeline:insert_result',
-  translationStarted: 'onboarding:translation_started',
-  translationPreviewReady: 'onboarding:translation_preview_ready',
-  translationResult: 'onboarding:translation_result',
   pipelineState: 'pipeline:state',
   pipelineError: 'pipeline:error',
   askFinal: 'ask:final',
@@ -40,8 +41,9 @@ export interface ExerciseRun {
   /** Box text when the current run started. */
   before: string
   selection: readonly [number, number]
-  awaitingTranslationApply: boolean
+  awaitingSelectionApply: boolean
   translation: TranslationExerciseResult | null
+  edit: AskEditExerciseResult | null
   /** The Ask answer of the current run. */
   answer: string | null
   /**
@@ -57,8 +59,9 @@ export interface ExerciseRun {
 
 const IDLE_RUN = {
   stage: 'idle' as RunStage,
-  awaitingTranslationApply: false,
+  awaitingSelectionApply: false,
   translation: null,
+  edit: null,
   said: '',
   answer: null,
   expectedChars: null,
@@ -79,9 +82,10 @@ type ExerciseSelection = Pick<ExerciseRun, 'before' | 'selection'>
 export function useExerciseRun(
   mode: VoiceMode,
   readBox: () => ExerciseSelection,
-  applySelection?: (result: TranslationExerciseResult, original: ExerciseSelection) => boolean,
+  applySelection?: (result: SelectionExerciseResult, original: ExerciseSelection) => boolean,
 ): ExerciseRun {
   const { t } = useTranslation()
+  const isAskEdit = mode === 'ask' && !!applySelection
   const [run, setRun] = useState<ExerciseRun>(() => ({ ...IDLE_RUN, ...readBox() }))
   const stage = useRef<RunStage>('idle')
   const latest = useRef({ t, readBox, applySelection })
@@ -95,7 +99,7 @@ export function useExerciseRun(
     let cancelTimer: ReturnType<typeof setTimeout> | null = null
     let runMode: VoiceMode | null = null
     let waitingForApply = false
-    let translationSession: number | null = null
+    let selectionSession: number | null = null
     const unlisteners: Array<() => void> = []
     const add = <T>(event: string, handler: (payload: T) => void, target?: string) => {
       listen<T>(
@@ -132,13 +136,13 @@ export function useExerciseRun(
     // Recording cancelled (Esc) or a run that ended without anything: back to Ready.
     const wentIdle = () => {
       if (stage.current === 'listening') {
-        translationSession = null
+        selectionSession = null
         update({ stage: 'idle' })
       } else if (stage.current === 'writing' && !waitingForApply && !cancelTimer) {
         cancelTimer = setTimeout(() => {
           cancelTimer = null
           if (stage.current === 'writing') {
-            translationSession = null
+            selectionSession = null
             update({ stage: mode === 'translate' ? 'landed' : 'idle' })
           }
         }, CANCELLED_AFTER_MS)
@@ -147,107 +151,114 @@ export function useExerciseRun(
 
     add<PipelineErrorPayload>(EXERCISE_EVENTS.pipelineError, (payload) => {
       if (mode === 'translate' && stage.current === 'landed') return
-      translationSession = null
+      selectionSession = null
       waitingForApply = false
       const key = capsuleErrorKeyFromPayload(payload)
       if (key === 'stt_no_speech_detected') {
-        update({ stage: 'idle', awaitingTranslationApply: false, noSpeech: true, error: null })
+        update({ stage: 'idle', awaitingSelectionApply: false, noSpeech: true, error: null })
       } else {
         update({
           stage: 'idle',
-          awaitingTranslationApply: false,
+          awaitingSelectionApply: false,
           error: latest.current.t(`capsule.errors.${key}`),
         })
       }
     })
 
+    if (mode === 'translate' || isAskEdit) {
+      const prefix = isAskEdit ? 'onboarding:ask_edit' : 'onboarding:translation'
+      add<number>(
+        `${prefix}_preview_ready`,
+        (id) => {
+          if (id === selectionSession) {
+            waitingForApply = true
+            clearCancelTimer()
+            update({ awaitingSelectionApply: true })
+          }
+        },
+        'main',
+      )
+      add<number>(
+        `${prefix}_cancelled`,
+        (id) => {
+          if (id === selectionSession) {
+            waitingForApply = false
+            selectionSession = null
+            update({ stage: 'idle', awaitingSelectionApply: false })
+          }
+        },
+        'main',
+      )
+
+      add<number>(
+        `${prefix}_started`,
+        (id) => {
+          waitingForApply = false
+          selectionSession = id
+          runMode = mode
+          startRun()
+        },
+        'main',
+      )
+      add<SelectionExerciseResult>(
+        `${prefix}_result`,
+        (result) => {
+          if (result.sessionId !== selectionSession || stage.current === 'idle') return
+          if ((result.kind === 'ask_edit') !== isAskEdit) return
+          if (result.kind !== 'translate_insert') {
+            const applied =
+              waitingForApply && !!latest.current.applySelection?.(result, originalSelection)
+            void invoke('confirm_tutorial_selection_replacement', {
+              id: result.sessionId,
+              applied,
+            }).catch(() => {})
+            if (!applied) {
+              selectionSession = null
+              waitingForApply = false
+              update({
+                stage: 'idle',
+                awaitingSelectionApply: false,
+                error: latest.current.t('translate.selectionChanged'),
+              })
+              return
+            }
+          }
+          selectionSession = null
+          waitingForApply = false
+          update({
+            stage: 'landed',
+            awaitingSelectionApply: false,
+            ...(result.kind === 'ask_edit' ? { edit: result } : { translation: result }),
+            expectedChars: Array.from(result.text).length,
+          })
+        },
+        'main',
+      )
+    }
+
     if (mode === 'ask') {
       add<PipelineState>(EXERCISE_EVENTS.pipelineState, (state) => {
-        if (state === 'ask_recording') startRun()
+        if (state === 'ask_recording' && stage.current !== 'listening') startRun()
         else if (state === 'ask_thinking') startWriting()
         else if (state === 'idle') wentIdle()
       })
       add<string>(EXERCISE_EVENTS.askFinal, (text) => update({ said: text.trim() }))
       add<AskDictationResult>(EXERCISE_EVENTS.askResult, (result) => {
+        if (isAskEdit) {
+          update({ stage: 'landed', error: null, expectedChars: null })
+          return
+        }
         update({
           stage: 'landed',
           error: null,
           answer: result.answer ?? '',
-          // Ask replaced the selection: wait for the new text to reach the box.
-          expectedChars: result.output === 'insertedText' ? 1 : null,
+          expectedChars: null,
           ...(result.question?.trim() ? { said: result.question.trim() } : {}),
         })
       })
       add<string>(EXERCISE_EVENTS.askError, (message) => update({ stage: 'idle', error: message }))
     } else {
-      if (mode === 'translate') {
-        add<number>(
-          EXERCISE_EVENTS.translationPreviewReady,
-          (id) => {
-            if (id === translationSession) {
-              waitingForApply = true
-              clearCancelTimer()
-              update({ awaitingTranslationApply: true })
-            }
-          },
-          'main',
-        )
-        add<number>(
-          'onboarding:translation_cancelled',
-          (id) => {
-            if (id === translationSession) {
-              waitingForApply = false
-              translationSession = null
-              update({ stage: 'idle', awaitingTranslationApply: false })
-            }
-          },
-          'main',
-        )
-
-        add<number>(
-          EXERCISE_EVENTS.translationStarted,
-          (id) => {
-            waitingForApply = false
-            translationSession = id
-            runMode = mode
-            startRun()
-          },
-          'main',
-        )
-        add<TranslationExerciseResult>(
-          EXERCISE_EVENTS.translationResult,
-          (result) => {
-            if (result.sessionId !== translationSession || stage.current === 'idle') return
-            if (result.kind === 'translate_selection') {
-              const applied =
-                waitingForApply && !!latest.current.applySelection?.(result, originalSelection)
-              void invoke('confirm_tutorial_selection_replacement', {
-                id: result.sessionId,
-                applied,
-              }).catch(() => {})
-              if (!applied) {
-                translationSession = null
-                waitingForApply = false
-                update({
-                  stage: 'idle',
-                  awaitingTranslationApply: false,
-                  error: latest.current.t('translate.selectionChanged'),
-                })
-                return
-              }
-            }
-            translationSession = null
-            waitingForApply = false
-            update({
-              stage: 'landed',
-              awaitingTranslationApply: false,
-              translation: result,
-              expectedChars: Array.from(result.text).length,
-            })
-          },
-          'main',
-        )
-      } else {
+      if (mode !== 'translate') {
         add<VoiceMode | null>(EXERCISE_EVENTS.voiceMode, (value) => {
           if (!value) return
           runMode = value
@@ -263,22 +274,22 @@ export function useExerciseRun(
         else if (state === 'idle') wentIdle()
       })
       add<InsertResult>(EXERCISE_EVENTS.insertResult, (result) => {
-        if (runMode !== mode || (mode === 'translate' && translationSession === null)) return
+        if (runMode !== mode || (mode === 'translate' && selectionSession === null)) return
         const { t: translate } = latest.current
         if (result.status === 'failed') {
-          translationSession = null
+          selectionSession = null
           waitingForApply = false
           update({
             stage: 'idle',
-            awaitingTranslationApply: false,
+            awaitingSelectionApply: false,
             error: result.message ?? translate('onboarding.practice.pasteFailed'),
           })
         } else if (result.status === 'heldForCopy' || result.status === 'copiedFallback') {
-          translationSession = null
+          selectionSession = null
           waitingForApply = false
           update({
             stage: 'idle',
-            awaitingTranslationApply: false,
+            awaitingSelectionApply: false,
             error: translate('onboarding.practice.notPasted'),
           })
         } else if (mode !== 'translate') {
@@ -289,15 +300,15 @@ export function useExerciseRun(
 
     return () => {
       disposed = true
-      if (waitingForApply && translationSession !== null) {
-        void invoke('resolve_translation_preview', { id: translationSession, apply: false }).catch(
+      if (waitingForApply && selectionSession !== null) {
+        void invoke('resolve_translation_preview', { id: selectionSession, apply: false }).catch(
           () => {},
         )
       }
       clearCancelTimer()
       unlisteners.forEach((unlisten) => unlisten())
     }
-  }, [mode])
+  }, [mode, isAskEdit])
 
   return run
 }

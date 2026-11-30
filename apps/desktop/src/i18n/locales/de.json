@@ -288,6 +288,7 @@
         "success": "Im Fragen-Fenster beantwortet."
       },
       "edit": {
+        "review": "Prüfe die kürzere Fassung in der Kapsel und wähle dann „Anwenden“.",
         "title": "Per Stimme bearbeiten",
         "script": "Mach das kürzer.",
         "prefill": "Hallo, ich wollte nur nachfragen, ob du schon Zeit hattest, dir den Entwurf anzusehen, den ich letzte Woche geschickt habe, ganz ohne Eile.",

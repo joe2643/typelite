@@ -108,7 +108,7 @@ function ExerciseCard({
         boxRef.current?.selectionEnd ?? boxTextRef.current.length,
       ],
     }),
-    id === 'selectionTranslate'
+    id === 'selectionTranslate' || id === 'edit'
       ? (result, { before, selection: [start, end] }) => {
           const box = boxRef.current
           if (
@@ -157,6 +157,7 @@ function ExerciseCard({
     target: id === 'selectionTranslate' && run.translation ? run.translation.target : target,
     selection: run.selection,
     translation: run.translation,
+    edit: run.edit,
   }
   const inputRef = useRef(input)
   useEffect(() => {
@@ -191,6 +192,7 @@ function ExerciseCard({
     run.before,
     run.answer,
     run.translation,
+    run.edit,
     boxText,
     verdict,
     id,
@@ -244,7 +246,13 @@ function ExerciseCard({
           ))}
         </div>
       )}
-      {run.awaitingTranslationApply ? null : success || showTranslationResult ? (
+      {run.awaitingSelectionApply ? (
+        id === 'edit' && (
+          <p className="m-0 text-center text-[13px] text-text-secondary" role="status">
+            {t('onboarding.exercises.edit.review')}
+          </p>
+        )
+      ) : success || showTranslationResult ? (
         <div className="tutorial-top tutorial-result" data-testid="result-card">
           <p className="tutorial-result-title">
             {success ? <CheckCircle2 size={16} aria-hidden /> : <Info size={16} aria-hidden />}
@@ -270,7 +278,7 @@ function ExerciseCard({
                 id={id}
                 said={run.said}
                 script={script}
-                prefill={prefill}
+                prefill={run.edit?.source ?? prefill}
                 wrote={wrote}
               />
             )}
@@ -306,7 +314,7 @@ function ExerciseCard({
         className="tutorial-line"
         data-testid="result-line"
         data-view={view}
-        hidden={run.awaitingTranslationApply}
+        hidden={run.awaitingSelectionApply}
       >
         <ResultLine
           view={view}

@@ -288,6 +288,7 @@
         "success": "Réponse dans la fenêtre Demander."
       },
       "edit": {
+        "review": "Vérifiez la version raccourcie dans la capsule, puis choisissez Appliquer.",
         "title": "Modifier à la voix",
         "script": "Rends ça plus court.",
         "prefill": "Bonjour, je voulais juste savoir si vous aviez eu le temps de regarder le brouillon que je vous ai envoyé la semaine dernière, rien ne presse.",

@@ -77,6 +77,15 @@ export interface TranslationExerciseResult {
   target: string
 }
 
+export interface AskEditExerciseResult {
+  sessionId: number
+  kind: 'ask_edit'
+  source: string
+  text: string
+}
+
+export type SelectionExerciseResult = TranslationExerciseResult | AskEditExerciseResult
+
 /** What one run produced, as the checks see it. */
 export interface CheckInput {
   /** Raw transcript of this run; empty when nothing was spoken. */
@@ -94,6 +103,7 @@ export interface CheckInput {
   /** The range that the translation should replace. */
   selection?: readonly [number, number]
   translation?: TranslationExerciseResult | null
+  edit?: AskEditExerciseResult | null
 }
 
 /**
@@ -181,16 +191,20 @@ export function looksLikeLanguage(text: string, code: string): boolean {
   return matching / letters >= 0.5
 }
 
-export function matchesTranslationInsertion({
-  before,
-  boxText,
-  selection,
-  translation,
-}: CheckInput): boolean {
-  if (!selection || !translation?.text.trim()) return false
-  const [start, end] = selection
-  const inserted = translation.text.replace(/\r\n?/g, '\n')
-  return boxText === before.slice(0, start) + inserted + before.slice(end)
+function matchesInsertion(
+  input: CheckInput,
+  result: SelectionExerciseResult | null | undefined,
+): boolean {
+  if (!input.selection || !result?.text.trim()) return false
+  const [start, end] = input.selection
+  return (
+    input.boxText ===
+    input.before.slice(0, start) + result.text.replace(/\r\n?/g, '\n') + input.before.slice(end)
+  )
+}
+
+export function matchesTranslationInsertion(input: CheckInput): boolean {
+  return matchesInsertion(input, input.translation)
 }
 
 function checkTranslation(id: ExerciseId, input: CheckInput): boolean {
@@ -235,19 +249,6 @@ function askOutput(input: CheckInput): string {
   return (input.answer ?? '').trim() || insertedText(input.before, input.boxText)
 }
 
-/** True when Ask replaced the selection in the box (the expected result of the Ask edit). */
-function replacedSelection(input: CheckInput): boolean {
-  return input.boxText.trim().length > 0 && differs(input.boxText, input.prefill)
-}
-
-/**
- * For the Ask edit: the box when Ask replaced the selection, else (the fallback when the
- * replacement could not be made) the answer panel's text.
- */
-function editOutput(input: CheckInput): string {
-  return replacedSelection(input) ? input.boxText.trim() : (input.answer ?? '').trim()
-}
-
 /** The text a run wrote (the result card's "after"). */
 export function wroteText(id: ExerciseId, input: CheckInput): string {
   switch (id) {
@@ -257,7 +258,7 @@ export function wroteText(id: ExerciseId, input: CheckInput): string {
     case 'question':
       return askOutput(input)
     case 'edit':
-      return editOutput(input)
+      return input.edit?.text.trim() ?? ''
     default:
       return insertedText(input.before, input.boxText)
   }
@@ -277,12 +278,13 @@ export function checkExercise(id: ExerciseId, input: CheckInput): boolean {
     case 'question':
       return wrote.length > 0
     case 'edit':
-      // Expected: the selection was replaced by a shorter version. Fallback: the shorter
-      // version shows in the Ask panel (copied) when the replacement could not be made.
       return (
-        wrote.length > 0 &&
-        differs(wrote, input.prefill) &&
-        wrote.length < input.prefill.trim().length
+        !!input.edit &&
+        !!input.selection &&
+        matchesInsertion(input, input.edit) &&
+        input.before.slice(...input.selection) === input.edit.source &&
+        differs(wrote, input.edit.source) &&
+        wrote.length < input.edit.source.trim().length
       )
   }
 }
