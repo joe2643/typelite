@@ -547,6 +547,9 @@ export function useCapsuleResize(
   const wake = useRef<() => void>(() => {})
   const queue = useRef<Promise<void>>(Promise.resolve())
   const followQueued = useRef(false)
+  // Keep the native frame at the full review size. Moving a transparent native window while
+  // its WebView repaints can briefly show the previous frame at the new window's top left.
+  const framedReview = useRef(false)
 
   const hasError = pipelineError !== null
   const shouldShow = getCapsuleVisibility({
@@ -588,10 +591,11 @@ export function useCapsuleResize(
         typingNudge,
         quietFade,
       )
+  const frameSize = reviewing && reviewArea ? selectionReviewSize(0, true, reviewArea) : size
   const windowWidth = reviewing
-    ? size.width + 2 * CAPSULE_WINDOW_PADDING
-    : capsuleWindowWidth(size.width)
-  const windowHeight = size.height + 2 * CAPSULE_WINDOW_PADDING
+    ? frameSize.width + 2 * CAPSULE_WINDOW_PADDING
+    : capsuleWindowWidth(frameSize.width)
+  const windowHeight = frameSize.height + 2 * CAPSULE_WINDOW_PADDING
 
   useEffect(() => {
     const myGeneration = ++generation.current
@@ -610,6 +614,14 @@ export function useCapsuleResize(
 
     const run = async () => {
       if (generation.current !== myGeneration) return
+      if (
+        reviewing &&
+        framedReview.current &&
+        windowSizeNow.current.width === windowWidth &&
+        windowSizeNow.current.height === windowHeight
+      )
+        return
+      framedReview.current = false
       const {
         getCurrentWindow,
         LogicalSize,
@@ -690,6 +702,7 @@ export function useCapsuleResize(
 
       await win.show().catch(() => {})
       visible.current = true
+      framedReview.current = reviewing && reviewArea !== null
     }
 
     // Serialize window updates; overlapping async resizes interleave setSize/setPosition.

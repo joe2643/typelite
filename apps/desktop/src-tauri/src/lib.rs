@@ -3,6 +3,7 @@ pub mod ask_panel;
 pub mod audio;
 pub mod commands;
 pub mod copy_pill;
+mod copy_pill_hit_test;
 pub mod credentials;
 pub mod cursor_context;
 pub mod dictionary_io;
@@ -1495,6 +1496,7 @@ pub fn run() {
             app.manage(hands_free::runtime::HandsFreeState::default());
             app.manage(commands::hands_free::HandsFreeSetupState::default());
             app.manage(ask_panel::AskPanelState::default());
+            app.manage(copy_pill_hit_test::CopyPillHitTest::default());
             app.manage(commands::audio::MicMonitorState::default());
             app.manage(HotkeyModeCache(Arc::new(Mutex::new(
                 initial_config.hotkey_mode.clone(),
@@ -1784,6 +1786,7 @@ pub fn run() {
             updates::install_update,
             updates::restart_to_update,
             set_capsule_frame,
+            copy_pill_hit_test::set_copy_pill_hit_rect,
             ask_panel::copy_ask_text,
             ask_panel::insert_ask_text,
             commands::audio::list_input_devices,

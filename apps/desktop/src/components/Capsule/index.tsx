@@ -1,4 +1,4 @@
-import { useRef, useCallback, useEffect, useState } from 'react'
+import { useRef, useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useAppStore, type CopyOffer, type PipelineState } from '../../stores/appStore'
 import { useRecording } from '../../hooks/useRecording'
@@ -11,7 +11,7 @@ import {
   type CapsuleSize,
 } from '../../hooks/useCapsuleResize'
 import { SelectionTranslation } from '../SelectionTranslation'
-import { dismissCopyOffer, stopAskFlow } from '../../lib/tauri'
+import { dismissCopyOffer, setCopyPillHitRect, stopAskFlow } from '../../lib/tauri'
 import { CapsulePreparing } from './CapsulePreparing'
 import { CapsuleRecording } from './CapsuleRecording'
 import { CapsuleProcessing } from './CapsuleProcessing'
@@ -214,6 +214,7 @@ export function Capsule() {
   const isDragging = useRef(false)
 
   const rootRef = useRef<HTMLDivElement>(null)
+  const shellRef = useRef<HTMLDivElement>(null)
 
   const hasError = pipelineError !== null
   const doneFlash = useDoneFlash(pipelineState, hasError)
@@ -299,6 +300,30 @@ export function Capsule() {
   const capsuleShellSize = shown.current.size
   const showingReview =
     capsuleState === 'copy' && shown.current.copyOffer?.selectionSession !== undefined
+  useLayoutEffect(() => {
+    const shell = shellRef.current
+    const root = rootRef.current
+    if (!visible || !showingReview || !shell || !root || typeof ResizeObserver === 'undefined') {
+      return
+    }
+    let last = ''
+    const report = () => {
+      const { x, y, width, height } = shell.getBoundingClientRect()
+      const rect = [x, y, width, height].map(Math.round) as [number, number, number, number]
+      const key = rect.join(',')
+      if (key === last) return
+      last = key
+      void setCopyPillHitRect(rect).catch(() => {})
+    }
+    const observer = new ResizeObserver(report)
+    observer.observe(shell)
+    observer.observe(root)
+    report()
+    return () => {
+      observer.disconnect()
+      void setCopyPillHitRect(null).catch(() => {})
+    }
+  }, [visible, showingReview])
   const auroraLayers = visible
     ? auroraLayersFor(capsuleState, shown.current.drainFrom, reducedMotion === true)
     : []
@@ -398,6 +423,7 @@ export function Capsule() {
           The root centres the shell horizontally and aligns reviews to the bottom inset,
           so their animated height changes grow upward inside the larger native frame. */}
       <div
+        ref={shellRef}
         className={`pill rounded-full pointer-events-auto shrink-0 ${
           capsuleState === 'error' ? 'pill-error' : ''
         } ${capsuleState === 'nudge' ? 'pill-nudge' : ''} ${capsuleState === 'quiet' ? 'pill-quiet' : ''} ${visible ? '' : 'pill-gone'} ${appearing ? 'pill-size-instant' : ''}`}
