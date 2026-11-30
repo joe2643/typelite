@@ -359,7 +359,7 @@ describe('Translate exercises', () => {
     expect(text(switchItem)).toBe('— Switch language')
   })
 
-  it('translates a highlighted text block in place', async () => {
+  it('waits for the capsule to apply a selection translation', async () => {
     const { onPassed } = await renderExercise('selectionTranslate')
 
     const block = screen.getByRole('textbox', { name: 'Text to select' }) as HTMLTextAreaElement
@@ -379,11 +379,12 @@ describe('Translate exercises', () => {
     startTranslation()
     const result = 'The meeting is at three this afternoon.'
     emit('pipeline:state', 'polishing')
-    emit('translation:selection_preview', { selectionSession: 1, targetLang: 'en', text: result })
+    emit('onboarding:translation_preview_ready', 1)
+    emit('pipeline:state', 'idle')
     expect(block).toHaveValue('今天下午三点开会')
     expect(onPassed).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
-    expect(invoke).toHaveBeenCalledWith('resolve_translation_preview', { id: 1, apply: true })
+    expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull()
+    expect(line()).toHaveAttribute('hidden')
     finishTranslation({
       kind: 'translate_selection',
       source: '今天下午三点开会',
@@ -474,18 +475,18 @@ describe('Ask exercises', () => {
   })
 })
 
-it('shows a selection preview only for the current tutorial run, including after reopening', async () => {
+it('tracks only the current capsule review and closes it when the exercise unmounts', async () => {
   const page = await renderExercise('selectionTranslate')
-  const offer = { text: 'fixture preview', targetLang: 'ja', selectionSession: 41 }
   startTranslation(42)
   emit('pipeline:state', 'polishing')
-  emit('translation:selection_preview', offer)
-  expect(screen.queryByText(offer.text)).toBeNull()
-  emit('translation:selection_preview', { ...offer, selectionSession: 42 })
-  expect(screen.getByText(offer.text)).toBeTruthy()
+  emit('onboarding:translation_preview_ready', 41)
+  expect(line()).not.toHaveAttribute('hidden')
+  emit('onboarding:translation_preview_ready', 42)
+  expect(line()).toHaveAttribute('hidden')
   expect(page.onPassed).not.toHaveBeenCalled()
   page.unmount()
+  expect(invoke).toHaveBeenCalledWith('resolve_translation_preview', { id: 42, apply: false })
   await renderExercise('selectionTranslate')
-  emit('translation:selection_preview', { ...offer, selectionSession: 42 })
-  expect(screen.queryByText(offer.text)).toBeNull()
+  emit('onboarding:translation_preview_ready', 42)
+  expect(line()).not.toHaveAttribute('hidden')
 })

@@ -16,7 +16,6 @@ import {
 import type { CheckInput, Exercise, ExerciseId } from './exercises'
 import { decideDelay, exerciseView } from './exerciseFlow'
 import type { ExerciseView, Verdict } from './exerciseFlow'
-import { SelectionTranslation } from '../SelectionTranslation'
 import { KeyCaps, KeyText } from './KeyCaps'
 import { KEY_TOKENS } from './keyTokens'
 import { bindingKeys, roleBindings } from './shortcutConfig'
@@ -75,7 +74,6 @@ function ExerciseCard({
 }) {
   const { t } = useTranslation()
   const hotkeys = useAppStore((s) => s.config.hotkeys)
-  const [applyError, setApplyError] = useState('')
   const translation = useAppStore((s) => s.config.translation)
   const { id, kind } = exercise
   const base = `onboarding.exercises.${id}`
@@ -108,7 +106,6 @@ function ExerciseCard({
       boxRef.current?.selectionEnd ?? boxTextRef.current.length,
     ],
   }))
-  const selectionOffer = run.selectionOffer
   const [verdict, setVerdict] = useState<Verdict>(null)
   const latestPassed = useRef(onPassed)
   useEffect(() => {
@@ -126,7 +123,6 @@ function ExerciseCard({
 
   // A new run clears an earlier "Not quite"; a success stays.
   useEffect(() => {
-    if (run.stage === 'listening') setApplyError('')
     if (run.stage === 'listening')
       setVerdict((previous) => (previous === 'success' ? previous : null))
   }, [run.stage])
@@ -227,29 +223,7 @@ function ExerciseCard({
           ))}
         </div>
       )}
-      {id === 'selectionTranslate' && selectionOffer?.selectionSession !== undefined && (
-        <div className="tutorial-top !p-0">
-          <SelectionTranslation
-            offer={selectionOffer}
-            onError={setApplyError}
-            prepareApply={() => {
-              const box = boxRef.current
-              if (
-                !box ||
-                box.value !== run.before ||
-                box.selectionStart !== run.selection[0] ||
-                box.selectionEnd !== run.selection[1]
-              )
-                return false
-              box.focus({ preventScroll: true })
-              return true
-            }}
-          />
-        </div>
-      )}
-      {applyError && <p role="alert">{applyError}</p>}
-      {id === 'selectionTranslate' &&
-      selectionOffer?.selectionSession !== undefined ? null : success || showTranslationResult ? (
+      {run.awaitingTranslationApply ? null : success || showTranslationResult ? (
         <div className="tutorial-top tutorial-result" data-testid="result-card">
           <p className="tutorial-result-title">
             {success ? <CheckCircle2 size={16} aria-hidden /> : <Info size={16} aria-hidden />}
@@ -311,7 +285,7 @@ function ExerciseCard({
         className="tutorial-line"
         data-testid="result-line"
         data-view={view}
-        hidden={id === 'selectionTranslate' && selectionOffer?.selectionSession !== undefined}
+        hidden={run.awaitingTranslationApply}
       >
         <ResultLine
           view={view}

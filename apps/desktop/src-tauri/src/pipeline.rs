@@ -3245,12 +3245,15 @@ impl PipelineHandle {
                                 app: app_ctx.profile.app_label.clone(),
                                 tutorial: tutorial_translation_id == Some(id),
                             });
+                            if tutorial_translation_id == Some(id) {
+                                let _ = self.app_handle.emit_to(
+                                    "main",
+                                    "onboarding:translation_preview_ready",
+                                    id,
+                                );
+                            }
                             let _ = self.app_handle.emit_to(
-                                if tutorial_translation_id == Some(id) {
-                                    "main"
-                                } else {
-                                    "capsule"
-                                },
+                                "capsule",
                                 "translation:selection_preview",
                                 crate::copy_pill::CopyOffer {
                                     text: response.polished_text.clone(),

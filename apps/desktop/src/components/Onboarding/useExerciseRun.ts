@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useTranslation } from 'react-i18next'
-import type { CopyOffer, InsertResult, PipelineState, VoiceMode } from '../../stores/appStore'
+import type { InsertResult, PipelineState, VoiceMode } from '../../stores/appStore'
 import type { AskDictationResult } from '../../lib/tauri'
 import { capsuleErrorKeyFromPayload } from '../../lib/capsuleError'
 import type { PipelineErrorPayload } from '../../lib/capsuleError'
@@ -15,6 +15,7 @@ export const EXERCISE_EVENTS = {
   sttFinal: 'stt:final',
   insertResult: 'pipeline:insert_result',
   translationStarted: 'onboarding:translation_started',
+  translationPreviewReady: 'onboarding:translation_preview_ready',
   translationResult: 'onboarding:translation_result',
   pipelineState: 'pipeline:state',
   pipelineError: 'pipeline:error',
@@ -39,7 +40,7 @@ export interface ExerciseRun {
   /** Box text when the current run started. */
   before: string
   selection: readonly [number, number]
-  selectionOffer: CopyOffer | null
+  awaitingTranslationApply: boolean
   translation: TranslationExerciseResult | null
   /** The Ask answer of the current run. */
   answer: string | null
@@ -56,7 +57,7 @@ export interface ExerciseRun {
 
 const IDLE_RUN = {
   stage: 'idle' as RunStage,
-  selectionOffer: null,
+  awaitingTranslationApply: false,
   translation: null,
   said: '',
   answer: null,
@@ -140,11 +141,16 @@ export function useExerciseRun(
     add<PipelineErrorPayload>(EXERCISE_EVENTS.pipelineError, (payload) => {
       if (mode === 'translate' && stage.current === 'landed') return
       translationSession = null
+      waitingForApply = false
       const key = capsuleErrorKeyFromPayload(payload)
       if (key === 'stt_no_speech_detected') {
-        update({ stage: 'idle', noSpeech: true, error: null })
+        update({ stage: 'idle', awaitingTranslationApply: false, noSpeech: true, error: null })
       } else {
-        update({ stage: 'idle', error: latest.current.t(`capsule.errors.${key}`) })
+        update({
+          stage: 'idle',
+          awaitingTranslationApply: false,
+          error: latest.current.t(`capsule.errors.${key}`),
+        })
       }
     })
 
@@ -168,27 +174,24 @@ export function useExerciseRun(
       add<string>(EXERCISE_EVENTS.askError, (message) => update({ stage: 'idle', error: message }))
     } else {
       if (mode === 'translate') {
-        add<CopyOffer | null>(
-          'translation:selection_preview',
-          (offer) => {
-            if (offer && offer.selectionSession === translationSession) {
-              update({ selectionOffer: offer })
+        add<number>(
+          EXERCISE_EVENTS.translationPreviewReady,
+          (id) => {
+            if (id === translationSession) {
               waitingForApply = true
               clearCancelTimer()
+              update({ awaitingTranslationApply: true })
             }
           },
           'main',
         )
-        add<CopyOffer | null>('pipeline:copy_offer', (offer) => {
-          if (!offer && waitingForApply) update({ selectionOffer: null })
-        })
         add<number>(
           'onboarding:translation_cancelled',
           (id) => {
             if (id === translationSession) {
               waitingForApply = false
               translationSession = null
-              update({ stage: 'idle', selectionOffer: null })
+              update({ stage: 'idle', awaitingTranslationApply: false })
             }
           },
           'main',
@@ -209,9 +212,10 @@ export function useExerciseRun(
           (result) => {
             if (result.sessionId !== translationSession || stage.current === 'idle') return
             translationSession = null
+            waitingForApply = false
             update({
               stage: 'landed',
-              selectionOffer: null,
+              awaitingTranslationApply: false,
               translation: result,
               expectedChars: Array.from(result.text).length,
             })
@@ -238,13 +242,20 @@ export function useExerciseRun(
         const { t: translate } = latest.current
         if (result.status === 'failed') {
           translationSession = null
+          waitingForApply = false
           update({
             stage: 'idle',
+            awaitingTranslationApply: false,
             error: result.message ?? translate('onboarding.practice.pasteFailed'),
           })
         } else if (result.status === 'heldForCopy' || result.status === 'copiedFallback') {
           translationSession = null
-          update({ stage: 'idle', error: translate('onboarding.practice.notPasted') })
+          waitingForApply = false
+          update({
+            stage: 'idle',
+            awaitingTranslationApply: false,
+            error: translate('onboarding.practice.notPasted'),
+          })
         } else if (mode !== 'translate') {
           update({ stage: 'landed', expectedChars: result.charsInserted ?? 0 })
         }
