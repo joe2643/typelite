@@ -240,7 +240,7 @@
       "sayThis": "Dann sag",
       "sayAnything": "Sag das in deiner eigenen Sprache, oder was du möchtest",
       "whatHappens": "Was passiert",
-      "speak": "Drück {{key}}, lies die Zeile, drück {{key}} erneut.",
+      "speak": "Drück {{key}}, lies die Zeile, drück {{stop}} erneut.",
       "speakHold": "Halte {{key}}, lies die Zeile und lass dann los.",
       "legend": {
         "start": "Start",
@@ -280,7 +280,7 @@
       "selectionTranslate": {
         "title": "Eine Auswahl übersetzen",
         "script": "Prüfe die Übersetzung und wähle „Anwenden“, um den markierten Text zu ersetzen.",
-        "instruction": "Lass den Text markiert, drück {{key}} und dann erneut {{key}}, ohne zu sprechen.",
+        "instruction": "Lass den Text markiert, drück {{key}} und dann erneut {{stop}}, ohne zu sprechen.",
         "instructionHold": "Lass den Text markiert und halte {{key}} kurz gedrückt, ohne zu sprechen.",
         "success": "Ergebnis für {{language}}. Bitte prüfe den Wortlaut."
       },
@@ -294,7 +294,7 @@
         "title": "Per Stimme bearbeiten",
         "script": "Mach das kürzer.",
         "prefill": "Hallo, ich wollte nur nachfragen, ob du schon Zeit hattest, dir den Entwurf anzusehen, den ich letzte Woche geschickt habe, ganz ohne Eile.",
-        "instruction": "Lass den Text markiert, drück {{key}}, sag die Zeile und drück dann erneut {{key}}.",
+        "instruction": "Lass den Text markiert, drück {{key}}, sag die Zeile und drück dann erneut {{stop}}.",
         "success": "Kürzer umgeschrieben."
       }
     },

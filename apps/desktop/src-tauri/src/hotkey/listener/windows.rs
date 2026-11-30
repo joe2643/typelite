@@ -32,6 +32,63 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_QUIT,
 };
 
+const WM_REFRESH_PREFIXES: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+
+/// A raw-input notification cannot cancel the navigation keystroke delivered to the editor.
+/// Reserve only unmodified navigation keys explicitly bound alone or first in an ordered
+/// shortcut. WM_HOTKEY itself never dispatches an action; the matcher still decides on release.
+fn refresh_navigation_prefixes(
+    hwnd: HWND,
+    context: &CallbackContext,
+    reserved: &mut BTreeSet<u16>,
+) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT, VK_END, VK_HOME, VK_NEXT, VK_PRIOR,
+    };
+    let state = context.state.lock().unwrap_or_else(|e| e.into_inner());
+    let mut wanted = BTreeSet::new();
+    if let HookMode::Hotkeys { matcher, .. } = &state.mode {
+        for binding in &matcher.bindings {
+            if !binding.release_on_key_up
+                || super::is_recording_only(binding)
+                || !matcher
+                    .role_gate
+                    .as_ref()
+                    .is_none_or(|gate| gate(binding.role))
+            {
+                continue;
+            }
+            let first = match &binding.chord.order {
+                super::ChordOrder::PressOrder(keys) => keys.first(),
+                _ if binding.chord.keys.len() == 1 => binding.chord.keys.first(),
+                _ => None,
+            };
+            if let Some(&key @ (VK_END | VK_HOME | VK_PRIOR | VK_NEXT)) = first {
+                wanted.insert(key);
+            }
+        }
+    }
+    drop(state);
+    for key in reserved.difference(&wanted) {
+        unsafe {
+            UnregisterHotKey(hwnd, i32::from(*key));
+        }
+    }
+    reserved.retain(|key| wanted.contains(key));
+    for key in wanted {
+        if !reserved.contains(&key) {
+            if unsafe { RegisterHotKey(hwnd, i32::from(key), MOD_NOREPEAT, u32::from(key)) } != 0 {
+                reserved.insert(key);
+            } else {
+                tracing::warn!(
+                    "Could not reserve navigation shortcut prefix, error {}",
+                    unsafe { GetLastError() }
+                );
+            }
+        }
+    }
+}
+
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(3);
 const ACCEPT_SYNTHETIC_EVENTS_ENV: &str = "ORATYPE_ACCEPT_SYNTHETIC_HOTKEY_EVENTS";
 
@@ -96,6 +153,7 @@ struct HookState {
     // `KBDLLHOOKSTRUCT` omits an autorepeat flag, so track currently depressed VK codes.
     held_vks: BTreeSet<u16>,
     hook_edges: HookEdges,
+    reserved_press: Option<(u16, u32)>,
 }
 
 impl HookState {
@@ -128,7 +186,11 @@ impl HookState {
             // typing from raw input never needs to enter the matcher's held-key state.
             matcher.pending_stop = None;
             matcher.deferred.retain(|idx| {
-                matcher.bindings[*idx].role != crate::hotkey::HotkeyRole::StopTranslate
+                !matches!(
+                    matcher.bindings[*idx].role,
+                    crate::hotkey::HotkeyRole::StopTranslate
+                        | crate::hotkey::HotkeyRole::SwitchLanguage
+                )
             });
         }
         shortcut_key
@@ -233,7 +295,16 @@ impl PlatformNativeMonitor {
     fn replace_mode(&self, mode: HookMode) {
         let mut state = self.context.state.lock().unwrap_or_else(|e| e.into_inner());
         self.context.generation.fetch_add(1, AtomicOrdering::SeqCst);
+        state.reserved_press = None;
         state.mode = mode;
+        drop(state);
+        self.refresh_navigation_prefixes();
+    }
+
+    pub fn refresh_navigation_prefixes(&self) {
+        unsafe {
+            PostThreadMessageW(self.thread_id, WM_REFRESH_PREFIXES, 0, 0);
+        }
     }
 
     fn spawn_hook(mode: HookMode) -> Result<Self, String> {
@@ -274,6 +345,7 @@ impl PlatformNativeMonitor {
                 mode,
                 held_vks: BTreeSet::new(),
                 hook_edges: HookEdges::default(),
+                reserved_press: None,
             }),
             hook: Mutex::new(None),
             dispatch,
@@ -421,6 +493,8 @@ fn run_keyboard_hook_loop(
             return;
         }
 
+        let mut reserved = BTreeSet::new();
+        refresh_navigation_prefixes(hwnd, &owned_context, &mut reserved);
         if status_tx.send(Ok(thread_id)).is_err() || startup.is_cancelled() {
             cleanup_context(context);
             return;
@@ -430,6 +504,26 @@ fn run_keyboard_hook_loop(
             let result = GetMessageW(&mut message, ptr::null_mut(), 0, 0);
             if result <= 0 {
                 break;
+            }
+            if message.message == WM_REFRESH_PREFIXES {
+                refresh_navigation_prefixes(hwnd, &owned_context, &mut reserved);
+                continue;
+            }
+            if message.message == windows_sys::Win32::UI::WindowsAndMessaging::WM_HOTKEY
+                && message.hwnd == hwnd
+                && reserved.contains(&(message.wParam as u16))
+            {
+                // Win32 can omit the raw make edge for a registered key. The break edge
+                // and any overlapping modifier still arrive through the regular listener.
+                let key = message.wParam as u16;
+                let mut state = owned_context
+                    .state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if !state.held_vks.contains(&key) {
+                    state.reserved_press = Some((key, message.time));
+                }
+                continue;
             }
             if message.message == WM_INPUT && message.hwnd == hwnd {
                 raw_input::handle_message(&message);
@@ -515,6 +609,26 @@ fn dispatch_keyboard_event(vk_code: u32, message: WPARAM, time: u32, source: Inp
     let Some(context) = context else {
         return false;
     };
+
+    // WM_HOTKEY has no device provenance. Admit its missing key-down only alongside
+    // an accepted keyboard edge: a standalone release, or an overlapping press while
+    // the reserved key is physically down. A synthetic tap alone cannot arm a shortcut.
+    let pending = context
+        .state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .reserved_press
+        .take();
+    if let Some((prefix, make_time)) = pending {
+        let overlapping = pressed
+            && prefix != code
+            && unsafe {
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(prefix))
+            } < 0;
+        if (!pressed && code == prefix) || overlapping {
+            dispatch_keyboard_event(prefix.into(), WM_KEYDOWN, make_time, InputSource::Raw);
+        }
+    }
 
     let mut hotkey_events = Vec::new();
     let mut capture_events = Vec::new();

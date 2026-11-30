@@ -240,7 +240,7 @@
       "sayThis": "然后说",
       "sayAnything": "用你自己的语言说这句话，或说任何你想说的",
       "whatHappens": "会发生什么",
-      "speak": "按 {{key}}，读出这句话，再按一次 {{key}}。",
+      "speak": "按 {{key}}，读出这句话，再按一次 {{stop}}。",
       "speakHold": "按住 {{key}}，读出这句话，然后松开。",
       "legend": {
         "start": "开始",
@@ -280,7 +280,7 @@
       "selectionTranslate": {
         "title": "翻译选中的文字",
         "script": "检查译文，点击「应用」后才会替换选中的文字。",
-        "instruction": "保持文字选中，按 {{key}}，不要说话，再按一次 {{key}}。",
+        "instruction": "保持文字选中，按 {{key}}，不要说话，再按一次 {{stop}}。",
         "instructionHold": "保持文字选中，按住 {{key}} 一会儿，不要说话，然后松开。",
         "success": "{{language}}的结果。请确认译文。"
       },
@@ -294,7 +294,7 @@
         "title": "用语音修改",
         "script": "把这段改短一点。",
         "prefill": "嗨，想问一下你有没有空看看我上周发给你的那份草稿，完全不急，有空再看就好。",
-        "instruction": "保持文字选中，按 {{key}}，说出这句话，再按一次 {{key}}。",
+        "instruction": "保持文字选中，按 {{key}}，说出这句话，再按一次 {{stop}}。",
         "success": "已改短。"
       }
     },

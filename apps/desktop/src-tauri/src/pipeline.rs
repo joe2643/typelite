@@ -4125,6 +4125,23 @@ impl PipelineHandle {
                     .context_detector
                     .target_still_matches_now(&preview.guard)
         };
+        #[cfg(target_os = "windows")]
+        if !output::windows_focus::recording_window_matches() {
+            if !should_finalize_stt_task(&self.abort_flag, &self.active_stt_session_id, id) {
+                return Err("translation_preview_expired".into());
+            }
+            // A click can transfer focus to our capsule. Restore only from an app-owned
+            // overlay or missing foreground, then recheck the original control and range.
+            tokio::task::block_in_place(
+                output::windows_focus::ensure_recording_target_foreground_before_paste,
+            );
+            if !output::windows_focus::recording_window_matches() {
+                tracing::info!(
+                    "Translation Apply declined: recording window or focused control changed"
+                );
+                return Err("translation_selection_changed".into());
+            }
+        }
         #[cfg(target_os = "macos")]
         if !self
             .selection_anchor
@@ -4135,9 +4152,12 @@ impl PipelineHandle {
         {
             return Err("translation_selection_changed".into());
         }
-        if !valid()
-            || tokio::task::block_in_place(crate::selection::capture_selected_text).as_deref()
-                != Some(preview.source.as_str())
+        if !valid() {
+            tracing::info!("Translation Apply declined: session or foreground application changed");
+            return Err("translation_selection_changed".into());
+        }
+        if tokio::task::block_in_place(crate::selection::capture_selected_text).as_deref()
+            != Some(preview.source.as_str())
             || !valid()
         {
             return Err("translation_selection_changed".into());

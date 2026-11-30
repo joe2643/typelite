@@ -802,14 +802,13 @@ fn push_switch_language_hotkey(
     binding: &storage::ShortcutBinding,
     platform: &str,
 ) -> Result<(), HotkeyPairError> {
-    if platform != "macos" {
-        // TODO(windows): map generic modifiers to Windows VK `either_side_chords` once `NativeHotkeyRecorder` UI is enabled on Windows.
-        return Ok(());
-    }
     let role = HotkeyRole::SwitchLanguage;
-    let chords = binding_key_names(binding)
-        .and_then(|names| either_side_chords(&names))
-        .ok_or_else(|| invalid_binding_error(role, 0, binding))?;
+    let chords = match platform {
+        "macos" => binding_key_names(binding).and_then(|names| either_side_chords(&names)),
+        "windows" => ordered_windows_chords(binding),
+        _ => return Ok(()),
+    }
+    .ok_or_else(|| invalid_binding_error(role, 0, binding))?;
     for chord in chords {
         if let Some(conflict) = native_conflict(plan, &chord) {
             if conflict.role == role {
@@ -1513,7 +1512,8 @@ pub fn build_shortcut_handler(
 
 pub(crate) fn windows_release_trigger(role: HotkeyRole, mode: &str) -> bool {
     cfg!(target_os = "windows")
-        && (role == HotkeyRole::Ask
+        && (role == HotkeyRole::SwitchLanguage
+            || role == HotkeyRole::Ask
             || mode == "toggle"
                 && matches!(role, HotkeyRole::Dictation | HotkeyRole::TranslateSelection))
 }
@@ -1897,7 +1897,13 @@ mod tests {
         config.translate_bindings = vec![translate.clone()];
         let plan = hotkey_registration_plan_from_config_for_platform(&config, "windows").unwrap();
         assert!(plan.global.is_empty());
-        assert_eq!(plan.native.len(), 5);
+        assert_eq!(
+            plan.native
+                .iter()
+                .filter(|entry| entry.role != HotkeyRole::SwitchLanguage)
+                .count(),
+            5
+        );
 
         config.dictation_mode = "hold".into();
         assert!(matches!(
@@ -1982,7 +1988,10 @@ mod tests {
                 .global
                 .iter()
                 .any(|entry| entry.role == HotkeyRole::TranslateSelection));
-            assert!(plan.native.is_empty());
+            assert!(plan
+                .native
+                .iter()
+                .all(|entry| entry.role == HotkeyRole::SwitchLanguage));
         }
 
         #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
@@ -2392,7 +2401,7 @@ mod tests {
         let mut windows = storage::HotkeyConfig::from_legacy("Ctrl+/", "Ctrl+.", "hold");
         windows.switch_language = storage::default_switch_language_binding();
         let plan = hotkey_registration_plan_from_config_for_platform(&windows, "windows").unwrap();
-        assert!(!plan
+        assert!(plan
             .native
             .iter()
             .any(|entry| entry.role == HotkeyRole::SwitchLanguage));

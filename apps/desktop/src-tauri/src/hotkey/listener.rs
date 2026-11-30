@@ -549,7 +549,9 @@ impl ChordMatcher {
         let bindings = &self.bindings;
         self.deferred.retain(|deferred| {
             let binding = &bindings[*deferred];
-            binding.role != crate::hotkey::HotkeyRole::StopTranslate || binding.chord.contains(code)
+            !(binding.role == crate::hotkey::HotkeyRole::StopTranslate
+                || (is_switch_role(binding) && binding.release_on_key_up))
+                || binding.chord.contains(code)
         });
 
         if self.pending_stop.is_some() {
@@ -565,7 +567,9 @@ impl ChordMatcher {
         }
         let switch_won = winner.is_some_and(|index| is_switch_role(&self.bindings[index]));
         let swallow = match input.class {
-            KeyClass::Modifier => switch_won,
+            KeyClass::Modifier => {
+                switch_won && winner.is_some_and(|i| !self.bindings[i].release_on_key_up)
+            }
             KeyClass::Standalone => always_swallow,
             KeyClass::Typing => winner.is_some(),
         };
@@ -621,10 +625,12 @@ impl ChordMatcher {
         self.deferred = keep;
         for index in fire {
             let binding = &self.bindings[index];
-            self.ordered_start = (binding.release_on_key_up
+            if !is_switch_role(binding) {
+                self.ordered_start = (binding.release_on_key_up
                 && matches!(&binding.chord.order, ChordOrder::PressOrder(keys) if keys.len() > 1)
                 && !self.recording(index))
             .then_some(index);
+            }
             events.push(self.event(index, ShortcutState::Pressed));
             events.push(self.event(index, ShortcutState::Released));
         }
@@ -649,7 +655,10 @@ impl ChordMatcher {
     fn newly_satisfied_largest(&self, code: u16, live: &[bool]) -> Option<usize> {
         let mut best: Option<usize> = None;
         for (index, binding) in self.bindings.iter().enumerate() {
-            if !live[index]
+            if (is_switch_role(binding)
+                && binding.release_on_key_up
+                && self.held.len() != binding.chord.keys.len())
+                || !live[index]
                 || !binding.chord.contains(code)
                 || !binding.chord.is_satisfied_by(&self.held, &self.press_order)
             {
@@ -828,6 +837,13 @@ fn platform_cancel_keycode() -> Option<u16> {
 }
 
 impl NativeHotkeyRuntime {
+    #[cfg(target_os = "windows")]
+    pub fn refresh_navigation_prefixes(&self) {
+        if let Some(monitor) = &self.inner.lock().unwrap_or_else(|e| e.into_inner()).monitor {
+            monitor.refresh_navigation_prefixes();
+        }
+    }
+
     /// Replace the running listener with one that matches `bindings`. `switch_gate` says when
     /// the Switch language bindings are live. `cancel_gate` says when Escape cancels the
     /// current run (macOS and Windows; with a gate the listener runs even without native bindings).
@@ -1052,6 +1068,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn windows_translate_cycle_preserves_first_key_stop_and_ignores_shift_used_with_another_key() {
+        let mut translate = binding(HotkeyRole::TranslateSelection, &[END, RIGHT_SHIFT]);
+        translate.chord = NativeChord::ordered(vec![END, RIGHT_SHIFT], false).unwrap();
+        translate.release_on_key_up = true;
+        let mut switch = binding(HotkeyRole::SwitchLanguage, &[RIGHT_SHIFT]);
+        switch.release_on_key_up = true;
+        let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let switch_gate = armed.clone();
+        let recording = armed.clone();
+        let mut matcher = ChordMatcher::new(vec![translate, switch])
+            .with_switch_gate(Arc::new(move || {
+                switch_gate.load(std::sync::atomic::Ordering::SeqCst)
+            }))
+            .with_recording_gate(Arc::new(move |_| {
+                recording.load(std::sync::atomic::Ordering::SeqCst)
+            }));
+        let (start, _) = run(&mut matcher, &[down(END), down(RIGHT_SHIFT), up(END)]);
+        assert_eq!(
+            start,
+            [
+                (HotkeyRole::TranslateSelection, Pressed),
+                (HotkeyRole::TranslateSelection, Released)
+            ]
+        );
+        set(&armed, true);
+        assert!(run(&mut matcher, &[up(RIGHT_SHIFT)]).0.is_empty());
+        assert!(run(
+            &mut matcher,
+            &[down(RIGHT_SHIFT), down(T), up(T), up(RIGHT_SHIFT)]
+        )
+        .0
+        .is_empty());
+        assert_eq!(
+            run(
+                &mut matcher,
+                &[down(RIGHT_SHIFT), repeat(RIGHT_SHIFT), up(RIGHT_SHIFT)]
+            )
+            .0,
+            SWITCH
+        );
+        let mut events = Vec::new();
+        matcher.handle(down(END), &mut events);
+        assert!(events.is_empty());
+        matcher.handle(up(END), &mut events);
+        assert_eq!(events.len(), 1);
+        assert!(events[0].stop_only && events[0].role == HotkeyRole::TranslateSelection);
     }
 
     /// The user's real bindings: Dictate `End`, Ask `End + Right Control`, Translate

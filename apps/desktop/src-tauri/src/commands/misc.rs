@@ -358,6 +358,10 @@ pub fn set_shortcut_gate(
     if previous == gate {
         return Ok(());
     }
+    #[cfg(target_os = "windows")]
+    if let Some(runtime) = app.try_state::<NativeHotkeyRuntime>() {
+        runtime.refresh_navigation_prefixes();
+    }
     if let Some(pipeline) = app.try_state::<crate::pipeline::PipelineHandle>() {
         pipeline.dismiss_tutorial_selection();
     }

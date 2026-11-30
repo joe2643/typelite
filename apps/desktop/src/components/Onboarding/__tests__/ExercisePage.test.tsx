@@ -246,7 +246,7 @@ describe('Translate exercises', () => {
 
     expect(text(instruction())).toBe('Press Shift + End, read the line, press Shift + End again.')
     expect(screen.queryByTestId('legend-switch')).not.toBeInTheDocument()
-    emit('pipeline:voice_mode', 'translate')
+    startTranslation()
     expect(text(line())).toBe('Listening… press Shift + End again when you finish.')
   })
 
@@ -267,9 +267,9 @@ describe('Translate exercises', () => {
     })
     await renderExercise('speakTranslate')
     expect(text(screen.getByTestId('translate-legend'))).toBe(
-      `${first} → ${second} Start·${first} Stop`,
+      `${first} → ${second} Start·Shift Switch language·${first} Stop`,
     )
-    emit('pipeline:voice_mode', 'translate')
+    startTranslation()
     expect(text(line())).toBe(`Listening… press ${first} to stop.`)
   })
 

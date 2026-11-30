@@ -240,7 +240,7 @@
       "sayThis": "Then say",
       "sayAnything": "Say this in your own language, or anything you like",
       "whatHappens": "What happens",
-      "speak": "Press {{key}}, read the line, press {{key}} again.",
+      "speak": "Press {{key}}, read the line, press {{stop}} again.",
       "speakHold": "Hold {{key}}, read the line, then let go.",
       "legend": {
         "start": "Start",
@@ -280,7 +280,7 @@
       "selectionTranslate": {
         "title": "Translate a selection",
         "script": "Review the translation, then choose Apply to replace the highlighted text.",
-        "instruction": "Keep the text highlighted, press {{key}}, then press {{key}} again without speaking.",
+        "instruction": "Keep the text highlighted, press {{key}}, then press {{stop}} again without speaking.",
         "instructionHold": "Keep the text highlighted, then hold {{key}} for a moment without speaking.",
         "success": "Result for {{language}}. Check the wording."
       },
@@ -294,7 +294,7 @@
         "title": "Edit by voice",
         "script": "Make this shorter.",
         "prefill": "Hey, just checking whether you had a chance to look at the draft I sent over last week, no rush at all.",
-        "instruction": "Keep the text highlighted, press {{key}}, say the line, then press {{key}} again.",
+        "instruction": "Keep the text highlighted, press {{key}}, say the line, then press {{stop}} again.",
         "success": "Rewritten shorter."
       }
     },

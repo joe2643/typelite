@@ -240,7 +240,7 @@
       "sayThis": "Luego di",
       "sayAnything": "Dilo en tu propio idioma, o lo que quieras",
       "whatHappens": "Qué pasa",
-      "speak": "Pulsa {{key}}, lee la frase y pulsa {{key}} otra vez.",
+      "speak": "Pulsa {{key}}, lee la frase y pulsa {{stop}} otra vez.",
       "speakHold": "Mantén {{key}}, lee la frase y suelta.",
       "legend": {
         "start": "Empezar",
@@ -280,7 +280,7 @@
       "selectionTranslate": {
         "title": "Traducir una selección",
         "script": "Revisa la traducción y pulsa Aplicar para reemplazar el texto seleccionado.",
-        "instruction": "Mantén el texto resaltado, pulsa {{key}} y luego pulsa {{key}} otra vez sin hablar.",
+        "instruction": "Mantén el texto resaltado, pulsa {{key}} y luego pulsa {{stop}} otra vez sin hablar.",
         "instructionHold": "Mantén el texto resaltado y luego mantén {{key}} un momento sin hablar.",
         "success": "Resultado para {{language}}. Comprueba el texto."
       },
@@ -294,7 +294,7 @@
         "title": "Edita con la voz",
         "script": "Hazlo más corto.",
         "prefill": "Hola, solo quería saber si tuviste ocasión de mirar el borrador que te envié la semana pasada, sin ninguna prisa.",
-        "instruction": "Mantén el texto resaltado, pulsa {{key}}, di la frase y luego pulsa {{key}} otra vez.",
+        "instruction": "Mantén el texto resaltado, pulsa {{key}}, di la frase y luego pulsa {{stop}} otra vez.",
         "success": "Reescrito más corto."
       }
     },

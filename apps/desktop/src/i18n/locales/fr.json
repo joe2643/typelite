@@ -240,7 +240,7 @@
       "sayThis": "Puis dites",
       "sayAnything": "Dites ceci dans votre langue, ou ce que vous voulez",
       "whatHappens": "Ce qui se passe",
-      "speak": "Appuyez sur {{key}}, lisez la phrase, puis appuyez à nouveau sur {{key}}.",
+      "speak": "Appuyez sur {{key}}, lisez la phrase, puis appuyez à nouveau sur {{stop}}.",
       "speakHold": "Maintenez {{key}}, lisez la phrase, puis relâchez.",
       "legend": {
         "start": "Démarrer",
@@ -280,7 +280,7 @@
       "selectionTranslate": {
         "title": "Traduire une sélection",
         "script": "Vérifiez la traduction, puis choisissez « Appliquer » pour remplacer le texte sélectionné.",
-        "instruction": "Gardez le texte surligné, appuyez sur {{key}}, puis appuyez à nouveau sur {{key}} sans parler.",
+        "instruction": "Gardez le texte surligné, appuyez sur {{key}}, puis appuyez à nouveau sur {{stop}} sans parler.",
         "instructionHold": "Gardez le texte surligné, puis maintenez {{key}} un instant sans parler.",
         "success": "Résultat pour {{language}}. Vérifiez le texte."
       },
@@ -294,7 +294,7 @@
         "title": "Modifier à la voix",
         "script": "Rends ça plus court.",
         "prefill": "Bonjour, je voulais juste savoir si vous aviez eu le temps de regarder le brouillon que je vous ai envoyé la semaine dernière, rien ne presse.",
-        "instruction": "Gardez le texte surligné, appuyez sur {{key}}, dites la phrase, puis appuyez à nouveau sur {{key}}.",
+        "instruction": "Gardez le texte surligné, appuyez sur {{key}}, dites la phrase, puis appuyez à nouveau sur {{stop}}.",
         "success": "Réécrit plus court."
       }
     },

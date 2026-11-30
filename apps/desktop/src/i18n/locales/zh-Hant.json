@@ -240,7 +240,7 @@
       "sayThis": "然後說",
       "sayAnything": "用你自己的語言說這句話，或說任何你想說的",
       "whatHappens": "會發生什麼",
-      "speak": "按 {{key}}，讀出這句話，再按一次 {{key}}。",
+      "speak": "按 {{key}}，讀出這句話，再按一次 {{stop}}。",
       "speakHold": "按住 {{key}}，讀出這句話，然後鬆開。",
       "legend": {
         "start": "開始",
@@ -280,7 +280,7 @@
       "selectionTranslate": {
         "title": "翻譯選中的文字",
         "script": "檢查譯文，按「套用」先會取代選取嘅文字。",
-        "instruction": "保持文字選中，按 {{key}}，不要說話，再按一次 {{key}}。",
+        "instruction": "保持文字選中，按 {{key}}，不要說話，再按一次 {{stop}}。",
         "instructionHold": "保持文字選中，按住 {{key}} 一會兒，不要說話，然後鬆開。",
         "success": "{{language}} 的結果。請確認譯文。"
       },
@@ -294,7 +294,7 @@
         "title": "用語音修改",
         "script": "把這段改短一點。",
         "prefill": "嗨，想問一下你有沒有空看看我上週發給你的那份草稿，完全不急，有空再看就好。",
-        "instruction": "保持文字選中，按 {{key}}，說出這句話，再按一次 {{key}}。",
+        "instruction": "保持文字選中，按 {{key}}，說出這句話，再按一次 {{stop}}。",
         "success": "已改短。"
       }
     },
