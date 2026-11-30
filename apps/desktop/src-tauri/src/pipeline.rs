@@ -3938,6 +3938,27 @@ impl PipelineHandle {
         preview: &SelectionPreview,
     ) -> std::result::Result<(), String> {
         let id = preview.id;
+        if preview.tutorial {
+            if !should_finalize_stt_task(&self.abort_flag, &self.active_stt_session_id, id) {
+                return Err("translation_preview_expired".into());
+            }
+            // The practice field belongs to our own webview. It checks the recorded
+            // selection and applies the text directly, even if the capsule has focus.
+            return self
+                .app_handle
+                .emit_to(
+                    "main",
+                    "onboarding:translation_result",
+                    serde_json::json!({
+                        "sessionId": id,
+                        "source": preview.source,
+                        "text": preview.text,
+                        "target": preview.target,
+                        "kind": "translate_selection"
+                    }),
+                )
+                .map_err(|error| error.to_string());
+        }
         let config = self.load_config().await;
         let valid = || {
             should_finalize_stt_task(&self.abort_flag, &self.active_stt_session_id, id)
@@ -3972,11 +3993,6 @@ impl PipelineHandle {
             || result.chars_inserted != preview.text.chars().count()
         {
             return Err("translation_apply_failed".into());
-        }
-        if preview.tutorial {
-            let _ = self.app_handle.emit_to("main","onboarding:translation_result",serde_json::json!({
-                "sessionId":id,"source":preview.source,"text":preview.text,"target":preview.target,"kind":"translate_selection"
-            }));
         }
         Ok(())
     }

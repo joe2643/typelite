@@ -568,3 +568,10 @@ describe('Ask pill with a highlight', () => {
     )
   })
 })
+
+it('fits selection reviews to short and multiline results with a height limit', () => {
+  const size = (text: string) => copyPillSize({ text, targetLang: 'en', selectionSession: 42 })
+  expect(size('Short translation.')).toEqual({ width: 320, height: 80 })
+  expect(size('First paragraph.\nSecond paragraph.')).toEqual({ width: 392, height: 100 })
+  expect(size('字'.repeat(500))).toEqual({ width: 392, height: 160 })
+})

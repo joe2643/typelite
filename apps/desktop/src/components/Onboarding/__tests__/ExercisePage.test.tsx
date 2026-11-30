@@ -391,7 +391,7 @@ describe('Translate exercises', () => {
       text: result,
       target: 'en',
     })
-    paste(result)
+    expect(block).toHaveValue(result)
     await waitFor(() => expect(line()).toHaveAttribute('data-view', 'success'))
     expect(
       within(resultCard()!).getByText('Result for English. Check the wording.'),
@@ -400,12 +400,34 @@ describe('Translate exercises', () => {
     expect(onPassed).toHaveBeenCalledTimes(1)
   })
 
+  it('leaves a changed practice selection untouched when the capsule applies', async () => {
+    const { onPassed } = await renderExercise('selectionTranslate')
+    const block = box()
+    const source = block.value
+    startTranslation()
+    emit('pipeline:state', 'polishing')
+    emit('onboarding:translation_preview_ready', 1)
+    block.setSelectionRange(1, source.length)
+    finishTranslation({
+      kind: 'translate_selection',
+      source,
+      target: 'en',
+      text: 'The meeting starts at three.',
+    })
+    expect(block).toHaveValue(source)
+    expect(line()).toHaveTextContent(
+      'Selection changed or unavailable. Select the text and try again.',
+    )
+    expect(onPassed).not.toHaveBeenCalled()
+  })
+
   it('pre-fills English for another first language, and fails an untranslated block', async () => {
     setTargets(['ja'])
     await renderExercise('selectionTranslate')
 
     expect(box()).toHaveValue('The meeting starts at three this afternoon.')
     startTranslation()
+    emit('onboarding:translation_preview_ready', 1)
     const same = 'The meeting starts at 3 this afternoon.'
     finishTranslation({
       kind: 'translate_selection',
@@ -413,7 +435,6 @@ describe('Translate exercises', () => {
       text: same,
       target: 'ja',
     })
-    paste(same)
     await waitFor(() => expect(line()).toHaveAttribute('data-view', 'miss'))
   })
 })

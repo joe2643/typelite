@@ -1632,6 +1632,71 @@ body,
   .pill-lang-dots i.pill-lang-dot-on {
     background: #fff;
   }
+  .pill-translation-review {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    gap: 8px;
+    padding: 10px 14px 12px;
+    background: color-mix(in srgb, var(--color-pill-menu) 85%, transparent);
+  }
+  .pill-translation-heading {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+  }
+  .pill-translation-heading b {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--color-pill-chip-text);
+    font-size: 11px;
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pill-translation-action {
+    flex: none;
+    min-height: 24px;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .pill-translation-action:hover {
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .pill-translation-action:focus-visible {
+    outline: 2px solid var(--color-pill-text);
+    outline-offset: 1px;
+  }
+  .pill-translation-apply {
+    background: var(--color-pill-chip);
+    color: var(--color-pill-menu);
+    padding-inline: 12px;
+  }
+  .pill-translation-apply:hover {
+    background: color-mix(in srgb, var(--color-pill-chip) 82%, white);
+  }
+  .pill-translation-result {
+    min-height: 0;
+    margin: 0;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+    line-height: 20px;
+    text-align: left;
+    white-space: pre-wrap;
+    user-select: text;
+    scrollbar-width: thin;
+  }
+
   /* The Copy button; its border is the countdown ring. */
   .pill-copy-button {
     position: relative;

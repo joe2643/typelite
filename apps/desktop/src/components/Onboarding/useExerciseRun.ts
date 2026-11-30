@@ -66,6 +66,8 @@ const IDLE_RUN = {
   noSpeech: false,
 }
 
+type ExerciseSelection = Pick<ExerciseRun, 'before' | 'selection'>
+
 /**
  * Follows one real shortcut run of `mode` for an exercise page, from backend events only:
  * - Dictate follows the pipeline mode, STT and paste events.
@@ -76,15 +78,16 @@ const IDLE_RUN = {
  */
 export function useExerciseRun(
   mode: VoiceMode,
-  readBox: () => Pick<ExerciseRun, 'before' | 'selection'>,
+  readBox: () => ExerciseSelection,
+  applySelection?: (result: TranslationExerciseResult, original: ExerciseSelection) => boolean,
 ): ExerciseRun {
   const { t } = useTranslation()
   const [run, setRun] = useState<ExerciseRun>(() => ({ ...IDLE_RUN, ...readBox() }))
   const stage = useRef<RunStage>('idle')
-  const latest = useRef({ t, readBox })
+  const latest = useRef({ t, readBox, applySelection })
 
   useEffect(() => {
-    latest.current = { t, readBox }
+    latest.current = { t, readBox, applySelection }
   })
 
   useEffect(() => {
@@ -118,7 +121,11 @@ export function useExerciseRun(
       if (patch.stage && patch.stage !== 'writing') clearCancelTimer()
       setRun((previous) => ({ ...previous, ...patch }))
     }
-    const startRun = () => update({ ...IDLE_RUN, stage: 'listening', ...latest.current.readBox() })
+    let originalSelection: ExerciseSelection
+    const startRun = () => {
+      originalSelection = latest.current.readBox()
+      update({ ...IDLE_RUN, stage: 'listening', ...originalSelection })
+    }
     const startWriting = () => {
       if (stage.current === 'listening') update({ stage: 'writing' })
     }
@@ -211,6 +218,19 @@ export function useExerciseRun(
           EXERCISE_EVENTS.translationResult,
           (result) => {
             if (result.sessionId !== translationSession || stage.current === 'idle') return
+            if (
+              result.kind === 'translate_selection' &&
+              (!waitingForApply || !latest.current.applySelection?.(result, originalSelection))
+            ) {
+              translationSession = null
+              waitingForApply = false
+              update({
+                stage: 'idle',
+                awaitingTranslationApply: false,
+                error: latest.current.t('translate.selectionChanged'),
+              })
+              return
+            }
             translationSession = null
             waitingForApply = false
             update({

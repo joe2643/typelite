@@ -99,13 +99,34 @@ function ExerciseCard({
   const [boxText, setBoxText] = useState(prefill)
   const boxRef = useRef<HTMLTextAreaElement>(null)
   const boxTextRef = useRef(prefill)
-  const run = useExerciseRun(ROLE_MODE[role], () => ({
-    before: boxTextRef.current,
-    selection: [
-      boxRef.current?.selectionStart ?? boxTextRef.current.length,
-      boxRef.current?.selectionEnd ?? boxTextRef.current.length,
-    ],
-  }))
+  const run = useExerciseRun(
+    ROLE_MODE[role],
+    () => ({
+      before: boxTextRef.current,
+      selection: [
+        boxRef.current?.selectionStart ?? boxTextRef.current.length,
+        boxRef.current?.selectionEnd ?? boxTextRef.current.length,
+      ],
+    }),
+    id === 'selectionTranslate'
+      ? (result, { before, selection: [start, end] }) => {
+          const box = boxRef.current
+          if (
+            !box ||
+            box.value !== before ||
+            box.selectionStart !== start ||
+            box.selectionEnd !== end ||
+            start === end ||
+            before.slice(start, end) !== result.source
+          )
+            return false
+          box.setRangeText(result.text, start, end, 'end')
+          boxTextRef.current = box.value
+          setBoxText(box.value)
+          return true
+        }
+      : undefined,
+  )
   const [verdict, setVerdict] = useState<Verdict>(null)
   const latestPassed = useRef(onPassed)
   useEffect(() => {

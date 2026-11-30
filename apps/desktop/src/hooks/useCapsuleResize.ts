@@ -100,18 +100,29 @@ const IDLE_SIZE: CapsuleSize = { width: PILL_HEIGHT, height: PILL_HEIGHT }
 const COPY_PILL_SHORT_TEXT = 34
 
 /** Rough visual length of `text`: wide (CJK, Hangul, fullwidth) characters count as two. */
-function visualLength(text: string): number {
+function visualLength(text: string, limit = COPY_PILL_SHORT_TEXT * 2): number {
   let length = 0
   for (const char of text) {
     length += (char.codePointAt(0) ?? 0) >= 0x2e80 ? 2 : 1
-    if (length > COPY_PILL_SHORT_TEXT * 2) break
+    if (length > limit) break
   }
   return length
 }
 
 /** The Copy pill's size: short results get the narrower pill (the language tag takes room too). */
 export function copyPillSize(offer: CopyOffer | null): CapsuleSize {
-  if (offer?.selectionSession !== undefined) return { width: 400, height: 156 }
+  if (offer?.selectionSession !== undefined) {
+    const paragraphs = offer.text.trim().split(/\r?\n/, 6)
+    const short = paragraphs.length === 1 && visualLength(paragraphs[0]) <= 39
+    const width = short ? 320 : 392
+    const charsPerLine = short ? 39 : 48
+    const lines = paragraphs.reduce(
+      (count, paragraph) =>
+        count + Math.max(1, Math.ceil(visualLength(paragraph, charsPerLine * 5) / charsPerLine)),
+      0,
+    )
+    return { width, height: 60 + Math.min(5, lines) * 20 }
+  }
   if (!offer) return COPY_PILL_SIZE
   const tag = offer.targetLang ? 4 : 0
   return visualLength(offer.text.trim()) + tag <= COPY_PILL_SHORT_TEXT
