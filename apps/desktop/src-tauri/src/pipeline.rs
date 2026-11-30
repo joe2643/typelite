@@ -3259,6 +3259,7 @@ impl PipelineHandle {
                                     text: response.polished_text.clone(),
                                     target_lang: Some(req.target_lang.clone()),
                                     selection_session: Some(id),
+                                    source_text: Some(source.clone()),
                                 },
                             );
                         }
@@ -3865,6 +3866,7 @@ impl PipelineHandle {
                 text: text.to_string(),
                 target_lang: run.target_lang.clone(),
                 selection_session: None,
+                source_text: None,
             }),
         );
     }

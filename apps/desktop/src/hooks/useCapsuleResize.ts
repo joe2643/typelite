@@ -112,16 +112,24 @@ function visualLength(text: string, limit = COPY_PILL_SHORT_TEXT * 2): number {
 /** The Copy pill's size: short results get the narrower pill (the language tag takes room too). */
 export function copyPillSize(offer: CopyOffer | null): CapsuleSize {
   if (offer?.selectionSession !== undefined) {
-    const paragraphs = offer.text.trim().split(/\r?\n/, 6)
-    const short = paragraphs.length === 1 && visualLength(paragraphs[0]) <= 39
-    const width = short ? 320 : 392
-    const charsPerLine = short ? 39 : 48
-    const lines = paragraphs.reduce(
-      (count, paragraph) =>
-        count + Math.max(1, Math.ceil(visualLength(paragraph, charsPerLine * 5) / charsPerLine)),
+    const texts = offer.sourceText ? [offer.sourceText, offer.text] : [offer.text]
+    const short = texts.every((text) => !text.includes('\n') && visualLength(text) <= 25)
+    const charsPerLine = short ? 25 : 34
+    const lines = texts.reduce(
+      (total, text) =>
+        total +
+        text
+          .trim()
+          .split(/\r?\n/, 5)
+          .reduce(
+            (count, paragraph) =>
+              count +
+              Math.max(1, Math.ceil(visualLength(paragraph, charsPerLine * 5) / charsPerLine)),
+            0,
+          ),
       0,
     )
-    return { width, height: 60 + Math.min(5, lines) * 20 }
+    return { width: short ? 350 : 428, height: Math.max(48, 24 + Math.min(6, lines) * 17) }
   }
   if (!offer) return COPY_PILL_SIZE
   const tag = offer.targetLang ? 4 : 0

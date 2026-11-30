@@ -820,6 +820,7 @@
   },
   "translate": {
     "apply": "套用",
+    "original": "原文",
     "selectionChanged": "選取文字已變更或無法取用，請重新選取後再試。",
     "targetsLabel": "翻譯語言",
     "remove": "移除",

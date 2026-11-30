@@ -820,6 +820,7 @@
   },
   "translate": {
     "apply": "Anwenden",
+    "original": "Original",
     "selectionChanged": "Bitte den Text erneut auswählen und nochmals versuchen.",
     "targetsLabel": "Übersetzungssprachen",
     "remove": "Entfernen",

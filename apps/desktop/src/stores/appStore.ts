@@ -288,6 +288,7 @@ export interface InsertResult {
  */
 export interface CopyOffer {
   selectionSession?: number
+  sourceText?: string
   text: string
   targetLang: string | null
 }

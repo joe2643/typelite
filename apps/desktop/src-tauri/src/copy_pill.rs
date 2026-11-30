@@ -23,6 +23,8 @@ pub struct CopyOffer {
     pub target_lang: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selection_session: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_text: Option<String>,
 }
 
 /// A run that may end in the Copy pill (Dictate and Translate; Ask never does). Carries the
@@ -209,6 +211,7 @@ mod tests {
         let offer = CopyOffer {
             text: "Hi".to_string(),
             selection_session: None,
+            source_text: None,
             target_lang: Some("ja".to_string()),
         };
         assert_eq!(
