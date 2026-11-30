@@ -465,8 +465,6 @@
     "askAnything": "Frag alles",
     "askAnythingDesc": "Sprachfrage, einmalige Antwort. Kein Chatverlauf.",
     "tryAsk": "Fragen ausprobieren",
-    "selectedTextContext": "Ausgewählten Text beim Diktieren nutzen",
-    "selectedTextContextDesc": "Diktieren liest die Markierung und sendet sie als Kontext an die KI, sodass du darüber etwa „kürzer machen“ sagen kannst. Verbraucht mehr KI-Tokens. Fragen und Übersetzen lesen die Markierung immer.",
     "cursorContext": "Text vor dem Cursor nutzen",
     "cursorContextDesc": "Diktieren liest bis zu etwa 300 Zeichen vor dem Cursor im Feld und sendet sie mit deinen Worten an die KI, damit sie daran anschließen: Großschreibung, Satzzeichen, Sprache. Nie aus Passwortfeldern.",
     "targetLanguage": "Übersetzen in",
@@ -821,6 +819,7 @@
   "translate": {
     "apply": "Anwenden",
     "original": "Original",
+    "replacement": "Ersatz",
     "selectionChanged": "Bitte den Text erneut auswählen und nochmals versuchen.",
     "targetsLabel": "Übersetzungssprachen",
     "remove": "Entfernen",

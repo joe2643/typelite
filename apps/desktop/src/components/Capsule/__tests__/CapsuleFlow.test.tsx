@@ -377,3 +377,23 @@ it('shows and applies a selection translation in the capsule during onboarding',
   fireEvent.click(screen.getByRole('button', { name: 'translate.apply' }))
   expect(invoke).toHaveBeenCalledWith('resolve_translation_preview', { id: 42, apply: true })
 })
+
+it('keeps both replacement rows visible while applying and after success', () => {
+  const offer = { text: 'New text', sourceText: 'Old text', targetLang: null, selectionSession: 42 }
+  useAppStore.setState({ pipelineState: 'idle', copyOffer: offer })
+  render(<Capsule />)
+  expect(screen.getByText('translate.replacement')).toBeInTheDocument()
+  act(() => useAppStore.setState({ pipelineState: 'outputting' }))
+  expect(screen.getByText('Old text')).toBeInTheDocument()
+  act(() =>
+    useAppStore.setState({
+      pipelineState: 'idle',
+      copyOffer: { ...offer, selectionApplied: true },
+    }),
+  )
+  expect(screen.getByText('New text')).toBeInTheDocument()
+  expect(screen.getByRole('status')).toHaveTextContent('capsule.replaced')
+  expect(screen.queryByRole('button', { name: 'translate.apply' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'ask.close' }))
+  expect(invoke).toHaveBeenCalledWith('resolve_translation_preview', { id: 42, apply: false })
+})

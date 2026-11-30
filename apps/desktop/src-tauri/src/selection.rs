@@ -1,12 +1,11 @@
-//! Reading the user's highlight for Ask, Translate and (optionally) Dictate.
+//! Reading the user's highlight for Ask, Translate and Dictate.
 //!
 //! Plan `clipboard-safety`: Accessibility first. Most apps report the focused element's selected
 //! text (`AXSelectedText`), or that nothing is selected, and the clipboard is not involved at
 //! all. Only an app that does not tell gets a ⌘C. Then the clipboard is copied as a whole first,
 //! its change count tells whether the app copied anything, and everything that was there is put
-//! back. If the app copied nothing, the clipboard was never written. An app that answers the ⌘C
-//! after OraType stopped waiting would overwrite the clipboard, so it is watched a little longer
-//! and put back.
+//! back. After timeout, a clipboard sequence change cannot distinguish a late copy from a
+//! subsequent clipboard write.
 
 #[cfg(not(target_os = "macos"))]
 use enigo::{Direction, Enigo, Key, Keyboard, Settings as EnigoSettings};
@@ -18,25 +17,9 @@ use crate::output::pasteboard;
 /// take well over 100 ms, so the clipboard is polled instead of read once.
 const CLIPBOARD_COPY_TIMEOUT_MS: u64 = 500;
 const CLIPBOARD_POLL_MS: u64 = 25;
-/// After a ⌘C that copied nothing in time: how long a late copy is still put back.
-const LATE_COPY_WATCH_MS: u64 = 1500;
 /// How long to wait for the shortcut's own modifier keys (Control, Shift, ...) to be released,
 /// so the app sees a plain ⌘C and not, say, ⌃⌘C.
 const MODIFIER_RELEASE_TIMEOUT_MS: u64 = 400;
-
-/// Plan `translate-selection-panel`: whether a run reads the highlight. Ask (answer, translate,
-/// edit the highlight) and Translate (translate the highlight in place) always do; it is what
-/// they are for. Dictate does only when the user turned on "Use selected text as polish
-/// context" (`selected_text_enabled`), since it sends the highlight to the AI on every dictation.
-pub fn should_capture_selection(
-    mode: crate::voice_intent::VoiceMode,
-    selected_text_enabled: bool,
-) -> bool {
-    match mode {
-        crate::voice_intent::VoiceMode::Ask | crate::voice_intent::VoiceMode::Translate => true,
-        crate::voice_intent::VoiceMode::Dictate => selected_text_enabled,
-    }
-}
 
 /// Polls `read` (the clipboard's change count) every `poll` until it differs from `before` (the
 /// app copied) or `timeout` passes. True when it changed.
@@ -195,9 +178,6 @@ fn capture_with_copy(started: std::time::Instant) -> Option<String> {
             "Selected text: none (⌘C copied nothing in {} ms)",
             started.elapsed().as_millis()
         );
-        if let Some(saved) = saved {
-            put_back_a_late_copy(before, saved);
-        }
         return None;
     }
     let selected = pasteboard::read_text();
@@ -214,40 +194,9 @@ fn capture_with_copy(started: std::time::Instant) -> Option<String> {
     selected.filter(|text| !text.trim().is_empty())
 }
 
-/// An app that answers the ⌘C after OraType stopped waiting would leave the selection on the
-/// clipboard. For a short while, a change is taken as that late copy and the clipboard is put
-/// back once.
-fn put_back_a_late_copy(before: i64, saved: pasteboard::Snapshot) {
-    std::thread::spawn(move || {
-        if wait_for_clipboard_change(
-            pasteboard::change_count,
-            before,
-            std::time::Duration::from_millis(LATE_COPY_WATCH_MS),
-            std::time::Duration::from_millis(CLIPBOARD_POLL_MS),
-        ) {
-            let restored = pasteboard::restore(&saved);
-            tracing::info!(
-                "Selected text: an app copied after the wait; clipboard {}",
-                if restored { "restored" } else { "not restored" }
-            );
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voice_intent::VoiceMode;
-
-    #[test]
-    fn ask_and_translate_always_read_the_highlight_dictate_only_when_enabled() {
-        for enabled in [false, true] {
-            assert!(should_capture_selection(VoiceMode::Ask, enabled));
-            assert!(should_capture_selection(VoiceMode::Translate, enabled));
-        }
-        assert!(!should_capture_selection(VoiceMode::Dictate, false));
-        assert!(should_capture_selection(VoiceMode::Dictate, true));
-    }
 
     #[test]
     fn the_change_count_is_polled_until_the_app_copies() {

@@ -40,7 +40,6 @@ function baseConfig() {
     active_scene: null as any,
     family_scene_assignments: [],
     translate_enabled: false,
-    selected_text_enabled: false,
     target_lang: 'en',
     translation: { targets: ['en', 'zh-Hans', 'ja'], active_target: 'en' },
     builtin_ai_language_slots: true,
@@ -336,9 +335,7 @@ describe('LlmPane', () => {
       expect(toggle).toHaveAttribute('aria-expanded', 'false')
       expect(screen.queryByText('Custom instructions')).not.toBeInTheDocument()
       fireEvent.click(toggle)
-      expect(
-        screen.getByRole('switch', { name: 'Use selected text when dictating' }),
-      ).toBeInTheDocument()
+      expect(screen.queryByRole('switch', { name: 'Use selected text when dictating' })).toBeNull()
       fireEvent.change(screen.getByRole('textbox', { name: 'Custom polish instructions' }), {
         target: { value: 'Keep a concise professional tone.' },
       })
@@ -352,9 +349,7 @@ describe('LlmPane', () => {
       await renderPane()
 
       fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
-      expect(
-        screen.getByRole('switch', { name: 'Use selected text when dictating' }),
-      ).toBeInTheDocument()
+      expect(screen.queryByRole('switch', { name: 'Use selected text when dictating' })).toBeNull()
       expect(screen.queryByRole('textbox', { name: 'Custom polish instructions' })).toBeNull()
     })
 

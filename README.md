@@ -86,7 +86,8 @@ Presets are small Markdown files. If you speak a language well, you can improve 
 
 Choose up to three target languages. While you speak, press the Switch key (⇧ Shift by default) or
 click the language name on the pill to change the target. The recording keeps going. Highlight
-text and press Translate to replace it with its translation.
+text and press Translate to review its translation. Choose **Apply** in the capsule to replace the
+highlight.
 
 ### Built-in setup in one click
 
@@ -120,8 +121,8 @@ Munia is inspired by [Typeless](https://www.typeless.com/), a polished commercia
 
 | Feature | What it does | Default keys |
 |---|---|---|
-| Dictate | Speak, and clean text is pasted where you are typing. | Fn |
-| Translate | Speak, and it is written in another language. | Fn + ⇧ |
+| Dictate | Speak to insert clean text. With text highlighted, review the original and proposed replacement, then choose **Apply**. | Fn |
+| Translate | Speak to insert a translation, or highlight text to review a translation before replacing it. | Fn + ⇧ |
 | Ask anything | Ask a question, or highlight text and say "make this shorter". Answers show in a panel above the pill. | Fn + Space |
 | Switch language | Change the translation target while you speak. | ⇧ |
 | Cancel | Stop the current recording or processing. Nothing is pasted. | esc |

@@ -895,6 +895,18 @@ async fn resolve_translation_preview(
 }
 
 #[tauri::command]
+async fn confirm_tutorial_selection_replacement(
+    state: tauri::State<'_, pipeline::PipelineHandle>,
+    id: u64,
+    applied: bool,
+) -> Result<(), String> {
+    state
+        .confirm_tutorial_selection_replacement(id, applied)
+        .await;
+    Ok(())
+}
+
+#[tauri::command]
 fn dismiss_copy_offer(state: tauri::State<'_, pipeline::PipelineHandle>) {
     state.dismiss_copy_offer();
 }
@@ -1739,6 +1751,7 @@ pub fn run() {
             copy_offer_to_clipboard,
             dismiss_copy_offer,
             resolve_translation_preview,
+            confirm_tutorial_selection_replacement,
             commands::hands_free::get_hands_free_status,
             commands::hands_free::download_hands_free_model,
             commands::hands_free::cancel_hands_free_model_download,
