@@ -234,8 +234,13 @@ function ExerciseCard({
             onError={setApplyError}
             prepareApply={() => {
               const box = boxRef.current
-              if (!box || box.value !== run.before || box.selectionStart !== run.selection[0] ||
-                box.selectionEnd !== run.selection[1]) return false
+              if (
+                !box ||
+                box.value !== run.before ||
+                box.selectionStart !== run.selection[0] ||
+                box.selectionEnd !== run.selection[1]
+              )
+                return false
               box.focus({ preventScroll: true })
               return true
             }}
@@ -243,7 +248,8 @@ function ExerciseCard({
         </div>
       )}
       {applyError && <p role="alert">{applyError}</p>}
-      {id === 'selectionTranslate' && selectionOffer?.selectionSession !== undefined ? null : success || showTranslationResult ? (
+      {id === 'selectionTranslate' &&
+      selectionOffer?.selectionSession !== undefined ? null : success || showTranslationResult ? (
         <div className="tutorial-top tutorial-result" data-testid="result-card">
           <p className="tutorial-result-title">
             {success ? <CheckCircle2 size={16} aria-hidden /> : <Info size={16} aria-hidden />}
@@ -301,7 +307,12 @@ function ExerciseCard({
         />
       )}
 
-      <div className="tutorial-line" data-testid="result-line" data-view={view} hidden={id === 'selectionTranslate' && selectionOffer?.selectionSession !== undefined}>
+      <div
+        className="tutorial-line"
+        data-testid="result-line"
+        data-view={view}
+        hidden={id === 'selectionTranslate' && selectionOffer?.selectionSession !== undefined}
+      >
         <ResultLine
           view={view}
           role={role}

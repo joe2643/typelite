@@ -254,7 +254,9 @@ export function useExerciseRun(
     return () => {
       disposed = true
       if (waitingForApply && translationSession !== null) {
-        void invoke('resolve_translation_preview', { id: translationSession, apply: false }).catch(() => {})
+        void invoke('resolve_translation_preview', { id: translationSession, apply: false }).catch(
+          () => {},
+        )
       }
       clearCancelTimer()
       unlisteners.forEach((unlisten) => unlisten())

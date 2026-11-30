@@ -26,7 +26,7 @@ import { ToastContainer } from './components/Toast'
 import { ShortcutTourPrompt } from './components/ShortcutTourPrompt'
 
 function CapsuleApp() {
-  useTauriEvents("capsule")
+  useTauriEvents('capsule')
   useTheme()
 
   const setConfig = useAppStore((s) => s.setConfig)

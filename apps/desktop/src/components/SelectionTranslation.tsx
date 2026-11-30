@@ -20,7 +20,10 @@ export function SelectionTranslation({
     setBusy(true)
     try {
       const valid = !apply || !prepareApply || prepareApply()
-      await invoke('resolve_translation_preview', { id: offer.selectionSession, apply: apply && valid })
+      await invoke('resolve_translation_preview', {
+        id: offer.selectionSession,
+        apply: apply && valid,
+      })
       if (!valid) onError(t('translate.selectionChanged'))
     } catch {
       onError(t('translate.selectionChanged'))

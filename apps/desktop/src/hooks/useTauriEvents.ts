@@ -65,7 +65,7 @@ function safeUnlisten(unlisten: Unlisten) {
   }
 }
 
-export function useTauriEvents(windowLabel: "main" | "capsule" = "main") {
+export function useTauriEvents(windowLabel: 'main' | 'capsule' = 'main') {
   const { t } = useTranslation()
   // Sidebar connection status for the current dictation run: the AI counts as working only
   // when the run reached "polishing" and then inserted text without an AI error. A ref, so a
@@ -97,8 +97,8 @@ export function useTauriEvents(windowLabel: "main" | "capsule" = "main") {
     const unlisteners: Unlisten[] = []
     const run = currentRun.current
 
-    function addListener<T>(event: string, handler: (payload: T) => void, target?:string) {
-      listen<T>(event, (e) => handler(e.payload), {target})
+    function addListener<T>(event: string, handler: (payload: T) => void, target?: string) {
+      listen<T>(event, (e) => handler(e.payload), { target })
         .then((unlisten) => {
           if (cancelled) {
             safeUnlisten(unlisten)
@@ -184,7 +184,8 @@ export function useTauriEvents(windowLabel: "main" | "capsule" = "main") {
     // Plan `copy-when-no-field`: the Copy pill opens with a result, or closes (null, for example on
     // Escape).
     addListener<CopyOffer | null>('pipeline:copy_offer', setCopyOffer)
-    if (windowLabel === 'capsule') addListener<CopyOffer>('translation:selection_preview', setCopyOffer, windowLabel)
+    if (windowLabel === 'capsule')
+      addListener<CopyOffer>('translation:selection_preview', setCopyOffer, windowLabel)
     // Plan `typing-speed-and-nudge`: show the typing nudge in the pill.
     addListener<void>(TYPING_NUDGE_EVENT, () => useAppStore.getState().setTypingNudge(true))
     addListener<PipelineErrorPayload>('pipeline:error', (payload) => {

@@ -370,7 +370,11 @@ describe('Translate exercises', () => {
     expect(block.selectionEnd).toBe('今天下午三点开会'.length)
     expect(text(line())).toBe('The text above is highlighted for you.')
     expect(screen.getByText('What happens')).toBeInTheDocument()
-    expect(screen.getByText('Review the translation, then choose Apply to replace the highlighted text.')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Review the translation, then choose Apply to replace the highlighted text.',
+      ),
+    ).toBeInTheDocument()
     expect(text(screen.getByTestId('legend-switch'))).toContain('Switch language')
     startTranslation()
     const result = 'The meeting is at three this afternoon.'
