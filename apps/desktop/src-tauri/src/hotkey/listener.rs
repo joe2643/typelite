@@ -1815,7 +1815,7 @@ mod tests {
     fn typed_keystrokes_are_flagged_for_typing_speed() {
         // Plan `typing-speed-and-nudge`: a letter reaching the app counts; the swallowed End
         // (Dictate), a shortcut with Command, and anything while capturing do not.
-        let mut logic = TapLogic::Hotkeys(user_matcher());
+        let mut logic = TapLogic::Hotkeys(Box::new(user_matcher()));
         assert!(
             logic
                 .process_mac_event(mac(MacEventKind::KeyDown, 0, 0))
@@ -1846,10 +1846,10 @@ mod tests {
     fn own_copy_keystroke_does_not_fire_a_bare_command_shortcut() {
         // Plan `own-keystrokes`: Dictate on bare Left Command, and OraType sends ⌘C through
         // System Events: Command down, C down and up, Command up.
-        let mut logic = TapLogic::Hotkeys(ChordMatcher::new(vec![binding(
+        let mut logic = TapLogic::Hotkeys(Box::new(ChordMatcher::new(vec![binding(
             HotkeyRole::Dictation,
             &[LEFT_COMMAND],
-        )]));
+        )])));
         let cmd = native_keys::FLAG_DEVICE_LEFT_COMMAND | 0x0010_0000;
         let copy = [
             mac(MacEventKind::FlagsChanged, LEFT_COMMAND, cmd),
@@ -1867,10 +1867,10 @@ mod tests {
         assert_eq!(press.hotkey_events.len(), 1);
         assert_eq!(press.hotkey_events[0].state, Pressed);
         // Without the mark, the same ⌘C fires it (what happened before).
-        let mut unmarked = TapLogic::Hotkeys(ChordMatcher::new(vec![binding(
+        let mut unmarked = TapLogic::Hotkeys(Box::new(ChordMatcher::new(vec![binding(
             HotkeyRole::Dictation,
             &[LEFT_COMMAND],
-        )]));
+        )])));
         let fired = unmarked.process_mac_event(copy[0]);
         assert_eq!(fired.hotkey_events.len(), 1);
     }
@@ -1879,10 +1879,10 @@ mod tests {
     fn a_release_during_an_own_keystroke_still_counts() {
         // The user lets go of End (hold to talk) while OraType sends ⌘C: the release is not
         // lost.
-        let mut logic = TapLogic::Hotkeys(ChordMatcher::new(vec![binding(
+        let mut logic = TapLogic::Hotkeys(Box::new(ChordMatcher::new(vec![binding(
             HotkeyRole::Dictation,
             &[END],
-        )]));
+        )])));
         let down = logic.process_mac_event(mac(MacEventKind::KeyDown, END, 0));
         assert_eq!(down.hotkey_events[0].state, Pressed);
         let up = logic.process_mac_event_during(mac(MacEventKind::KeyUp, END, 0), true);
@@ -1954,7 +1954,7 @@ mod tests {
 
     #[test]
     fn mac_events_drive_the_users_bindings() {
-        let mut logic = TapLogic::Hotkeys(user_matcher());
+        let mut logic = TapLogic::Hotkeys(Box::new(user_matcher()));
         let rc = native_keys::FLAG_DEVICE_RIGHT_CONTROL;
         let end_down = logic.process_mac_event(mac(MacEventKind::KeyDown, END, 0));
         assert!(end_down.swallow);
@@ -1972,7 +1972,7 @@ mod tests {
 
     #[test]
     fn mac_key_event_picks_up_modifier_held_before_the_tap_started() {
-        let mut logic = TapLogic::Hotkeys(user_matcher());
+        let mut logic = TapLogic::Hotkeys(Box::new(user_matcher()));
         let output = logic.process_mac_event(mac(
             MacEventKind::KeyDown,
             END,
@@ -1984,7 +1984,7 @@ mod tests {
 
     #[test]
     fn mac_flags_changed_drops_a_modifier_whose_release_was_missed() {
-        let mut logic = TapLogic::Hotkeys(user_matcher());
+        let mut logic = TapLogic::Hotkeys(Box::new(user_matcher()));
         let rs = native_keys::FLAG_DEVICE_RIGHT_SHIFT;
         let rc = native_keys::FLAG_DEVICE_RIGHT_CONTROL;
         logic.process_mac_event(mac(MacEventKind::FlagsChanged, RIGHT_SHIFT, rs));
@@ -2208,7 +2208,7 @@ mod tests {
     #[test]
     fn mac_escape_is_swallowed_only_during_a_run_and_capture_keeps_its_meaning() {
         let (matcher, active) = cancel_matcher();
-        let mut logic = TapLogic::Hotkeys(matcher);
+        let mut logic = TapLogic::Hotkeys(Box::new(matcher));
         let idle = logic.process_mac_event(mac(MacEventKind::KeyDown, ESCAPE, 0));
         assert!(!idle.swallow);
         assert!(idle.hotkey_events.is_empty());

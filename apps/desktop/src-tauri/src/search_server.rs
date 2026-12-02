@@ -1481,17 +1481,17 @@ mod tests {
 
     #[test]
     fn searxng_python_process_path_matches_only_private_search_root() {
-        let root = Path::new(r"C:\Users\Joe\AppData\Roaming\com.oratype.app\search");
+        let root = Path::new(r"C:\Users\test\AppData\Roaming\dev.koelony.munia\search");
         assert!(is_searxng_python_process_path(
-            r"\\?\C:\Users\Joe\AppData\Roaming\com.oratype.app\search\searxng-0123456789ab\.venv\Scripts\python.exe",
+            r"\\?\C:\Users\test\AppData\Roaming\dev.koelony.munia\search\searxng-0123456789ab\.venv\Scripts\python.exe",
             root
         ));
         assert!(is_searxng_python_process_path(
-            r"C:\Users\Joe\AppData\Roaming\com.oratype.app\search\python\cpython-3.12.1\python.exe",
+            r"C:\Users\test\AppData\Roaming\dev.koelony.munia\search\python\cpython-3.12.1\python.exe",
             root
         ));
         assert!(!is_searxng_python_process_path(
-            r"C:\Users\Joe\AppData\Roaming\com.oratype.app\search2\python.exe",
+            r"C:\Users\test\AppData\Roaming\dev.koelony.munia\search2\python.exe",
             root
         ));
         assert!(!is_searxng_python_process_path(
@@ -1499,7 +1499,7 @@ mod tests {
             root
         ));
         assert!(!is_searxng_python_process_path(
-            r"C:\Users\Joe\AppData\Roaming\com.oratype.app\search\bin\uv.exe",
+            r"C:\Users\test\AppData\Roaming\dev.koelony.munia\search\bin\uv.exe",
             root
         ));
     }
